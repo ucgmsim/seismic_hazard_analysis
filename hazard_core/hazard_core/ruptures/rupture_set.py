@@ -5,6 +5,7 @@ import functools
 
 import numpy as np
 
+from hazard_core.occurrence import OccurrenceModel, Poisson
 from hazard_core.ruptures.faults import FaultRuptures
 from hazard_core.ruptures.parameters import RuptureParameters
 from hazard_core.ruptures.points import PointRuptures
@@ -27,20 +28,24 @@ class RuptureSet:
     rates : np.ndarray
         The annual rate of each rupture in each source branch, shape
         ``(n_source_branch, n_rupture)``.
+    occurrence : OccurrenceModel
+        The temporal occurrence model. The default is Poisson.
     """
 
     trt: str
     ruptures: tuple[FaultRuptures | PointRuptures, ...]
     rates: np.ndarray
+    occurrence: OccurrenceModel = dataclasses.field(default_factory=Poisson)
 
     def __post_init__(self) -> None:
-        """Check the rate matrix.
+        """Check the rate matrix and the occurrence model.
 
         Raises
         ------
         ValueError
-            If the rate matrix does not have one column per rupture, or if a
-            rate is negative or not finite.
+            If the rate matrix does not have one column per rupture, if a
+            rate is negative or not finite, or if the occurrence model does
+            not agree with the rate matrix.
         """
         if self.rates.ndim != 2 or self.rates.shape[1] != len(self):
             raise ValueError(
@@ -49,6 +54,7 @@ class RuptureSet:
             )
         if not np.all(np.isfinite(self.rates)) or np.any(self.rates < 0):
             raise ValueError("rates must be finite and not negative.")
+        self.occurrence.check(*self.rates.shape)
 
     def __len__(self) -> int:
         """Return the number of ruptures.
