@@ -1,15 +1,35 @@
 """A small synthetic hazard model, with a reference hazard calculation.
 
-The model is the second consumer of the core API (plan section 4.1, rule 5).
+The model is the second consumer of the core API. See the plan design rule
+"A second consumer from the start".
 The model has two rupture sets in one tectonic region type (TRT):
 
 - ``fault``: one characteristic rupture (Mw 7.0) at rrup = 10 km.
 - ``point``: one point source with a doubly truncated Gutenberg-Richter MFD
-  (Mw 5.0 to 7.0, b = 1.0) at a hypocentral distance of about 51 km.
+  (Mw 5.0 to 7.0, b = 1.0). Each magnitude is a finite planar rupture.
 
 Each rupture set has two source branches. The TRT has two GMM branches. Both
 rupture sets are in one TRT, so a combination uses the same GMM branch for
 both rupture sets. This gives 2 x 2 x 2 = 8 combinations.
+
+The point-source rupture geometry follows the plan design rule "No shortcuts".
+The core must use the same rule. The rule has these steps:
+
+1. The epicentre is 50 km from the site. The hypocentre depth is 10 km. The
+   seismogenic depths are 0 km (upper) and 20 km (lower).
+2. The plane is vertical (dip 90) and strike-slip. The site is on the line
+   through the epicentre, perpendicular to the strike. So the length has no
+   effect on rrup.
+3. The area is ``A = 10 ** (M - 4.0)`` km2 (NSHM ``CScalingMSR``, C = 4.0).
+   The aspect ratio (length / width) is 1.3.
+4. The width is ``W = sqrt(A / aspect_ratio)``. If W is more than the
+   seismogenic thickness, clip W to the thickness and set ``L = A / W``. The
+   area stays the same. This is the rule of OpenQuake ``PointSource``.
+5. The plane is centred on the hypocentre, so ``ztor = hypo_depth - W / 2``.
+   If ``ztor`` is less than the upper seismogenic depth, set it to that
+   depth. If ``ztor + W`` is more than the lower seismogenic depth, set
+   ``ztor`` to ``lower_depth - W``.
+6. ``rrup = sqrt(50 ** 2 + ztor ** 2)``.
 
 The toy GMM is ``ln Y = c0 + c1 (M - 6) - c2 ln(sqrt(R^2 + h^2))``, with a
 constant sigma and a truncated normal distribution. The GMM branches change
@@ -41,15 +61,43 @@ FAULT_WEIGHTS = np.array([0.6, 0.4])
 POINT_MMIN = 5.0
 POINT_MMAX = 7.0
 POINT_BETA = 1.0 * np.log(10.0)
-POINT_RHYPO = float(np.hypot(50.0, 10.0))
+POINT_EPICENTRAL_DISTANCE = 50.0
+POINT_HYPO_DEPTH = 10.0
+POINT_USD = 0.0
+POINT_LSD = 20.0
+POINT_ASPECT_RATIO = 1.3
+POINT_MSR_C = 4.0
 POINT_RATES = np.array([1e-2, 2e-2])
 POINT_WEIGHTS = np.array([0.5, 0.5])
 
 IMLS = np.geomspace(1e-4, 3.0, 40)
 
 
+def point_rrup(magnitude: np.ndarray | float) -> np.ndarray:
+    """Return the rrup of the point-source rupture of each magnitude.
+
+    The geometry rule is in the module docstring.
+
+    Parameters
+    ----------
+    magnitude : np.ndarray or float
+        Moment magnitude.
+
+    Returns
+    -------
+    np.ndarray
+        Rupture distance in km, with the shape of ``magnitude``.
+    """
+    width = np.minimum(
+        np.sqrt(10.0 ** (np.asarray(magnitude) - POINT_MSR_C) / POINT_ASPECT_RATIO),
+        POINT_LSD - POINT_USD,
+    )
+    ztor = np.clip(POINT_HYPO_DEPTH - width / 2.0, POINT_USD, POINT_LSD - width)
+    return np.hypot(POINT_EPICENTRAL_DISTANCE, ztor)
+
+
 def exceedance_probability(
-    ln_iml: np.ndarray, magnitude: float, distance: float, gmm_branch: int
+    ln_iml: np.ndarray, magnitude: float, distance: np.ndarray | float, gmm_branch: int
 ) -> np.ndarray:
     """Return the probability that the toy GMM exceeds each IML.
 
@@ -62,7 +110,7 @@ def exceedance_probability(
         Natural log of the intensity measure levels.
     magnitude : float
         Moment magnitude.
-    distance : float
+    distance : np.ndarray or float
         Rupture distance in km.
     gmm_branch : int
         Index of the GMM branch.
@@ -110,7 +158,7 @@ def reference_set_curves() -> dict[str, np.ndarray]:
                         POINT_BETA
                         * np.exp(-POINT_BETA * (m - POINT_MMIN))
                         / (1.0 - np.exp(-POINT_BETA * (POINT_MMAX - POINT_MMIN)))
-                        * exceedance_probability(np.array(ln_iml), m, POINT_RHYPO, g)
+                        * exceedance_probability(np.array(ln_iml), m, point_rrup(m), g)
                     ),
                     POINT_MMIN,
                     POINT_MMAX,

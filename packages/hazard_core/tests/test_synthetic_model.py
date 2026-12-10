@@ -36,7 +36,7 @@ def test_higher_c0_gives_more_hazard(set_curves: dict[str, np.ndarray]) -> None:
 def test_combination_mean_equals_sum_of_set_means(
     set_curves: dict[str, np.ndarray],
 ) -> None:
-    # The mean is linear in rates (plan section 3.3, step 5). This also checks
+    # The mean is linear in rates (plan, core "Statistics helpers"). This also checks
     # that the combinations couple the GMM branch across rupture sets: the
     # GMM-weighted mean of each set must use the same GMM weights.
     rates, weights = sm.reference_combinations(set_curves)
@@ -51,4 +51,14 @@ def test_combination_mean_equals_sum_of_set_means(
             "s,g,sgl->l", sm.POINT_WEIGHTS, sm.GMM_BRANCH_WEIGHTS, set_curves["point"]
         ),
         rtol=1e-12,
+    )
+
+
+def test_point_rrup() -> None:
+    # Mw 7.0: A = 1000 km2 and W = sqrt(1000 / 1.3) = 27.7 km. W is clipped to
+    # 20 km, so ztor = 10 - 10 = 0 and rrup = 50 km.
+    # Mw 5.0: A = 10 km2 and W = sqrt(10 / 1.3) = 2.7735 km, so
+    # ztor = 10 - 1.3868 = 8.6132 km and rrup = sqrt(2500 + 8.6132**2) = 50.7365 km.
+    np.testing.assert_allclose(
+        sm.point_rrup(np.array([5.0, 7.0])), [50.7365, 50.0], atol=1e-4
     )
