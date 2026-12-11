@@ -14,6 +14,7 @@ from . import synthetic_model as sm
 from .test_kernel import GMMS, SITE, point_set
 
 N_BRANCH, N_RUPTURE, N_IML, N_GROUP = 3, 12, 6, 4
+ALL = np.arange(N_RUPTURE)
 
 
 @pytest.fixture(scope="module")
@@ -44,9 +45,7 @@ def test_closed_form_agrees_with_the_nb_series(
     inputs: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray], time: float
 ) -> None:
     rates, group, dispersion, poe = inputs
-    curves = NegativeBinomial(group, dispersion, time).set_curves(
-        rates, np.arange(N_RUPTURE), poe
-    )
+    curves = NegativeBinomial(group, dispersion, time).set_curves(rates, ALL, poe)
     poisson = group < 0
     expected = rates[:, poisson] @ poe[poisson]
     for b in range(N_BRANCH):
@@ -60,7 +59,7 @@ def test_closed_form_agrees_with_the_nb_series(
                 )
     np.testing.assert_allclose(curves, expected, rtol=1e-10)
     # The NB rate is less than the Poisson rate.
-    assert np.all(curves < Poisson().set_curves(rates, np.arange(N_RUPTURE), poe))
+    assert np.all(curves < Poisson().set_curves(rates, ALL, poe))
 
 
 def test_removed_ruptures_do_not_change_the_mean_rate(
@@ -75,7 +74,7 @@ def test_removed_ruptures_do_not_change_the_mean_rate(
     masked[index] = poe[index]
     np.testing.assert_allclose(
         model.set_curves(rates, index, poe[index]),
-        model.set_curves(rates, np.arange(N_RUPTURE), masked),
+        model.set_curves(rates, ALL, masked),
         rtol=1e-14,
     )
 
@@ -84,12 +83,11 @@ def test_small_dispersion_is_poisson(
     inputs: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray],
 ) -> None:
     rates, group, _, poe = inputs
-    index = np.arange(N_RUPTURE)
     np.testing.assert_allclose(
         NegativeBinomial(group, np.full((N_BRANCH, N_GROUP), 1e-9)).set_curves(
-            rates, index, poe
+            rates, ALL, poe
         ),
-        Poisson().set_curves(rates, index, poe),
+        Poisson().set_curves(rates, ALL, poe),
         rtol=1e-8,
     )
 

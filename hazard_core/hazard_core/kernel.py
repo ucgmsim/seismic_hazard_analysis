@@ -116,9 +116,7 @@ def exceedance_probability(
     """
     if not truncation_level > 0:
         raise ValueError("The truncation level must be positive.")
-    epsilon = (np.log(imls)[None, :] - result.ln_mean[:, None]) / result.std_total[
-        :, None
-    ]
+    epsilon = (np.log(imls) - result.ln_mean[:, None]) / result.std_total[:, None]
     lower = special.ndtr(-truncation_level)
     return np.clip(
         (special.ndtr(-epsilon) - lower) / (special.ndtr(truncation_level) - lower),

@@ -3,13 +3,10 @@ reference numerical integration of the hazard integral."""
 
 import dataclasses
 import math
-from collections.abc import Callable
 
 import numpy as np
-import pyproj
 import pytest
 
-from hazard_core import projection
 from hazard_core.distances import Distances
 from hazard_core.gmm import GMMResult
 from hazard_core.kernel import (
@@ -17,20 +14,13 @@ from hazard_core.kernel import (
     rupture_contexts,
     rupture_set_curves,
 )
-from hazard_core.ruptures import (
-    CScalingMSR,
-    FaultRuptures,
-    PointRuptures,
-    RuptureParameters,
-    RuptureSet,
-)
+from hazard_core.ruptures import FaultRuptures, RuptureParameters, RuptureSet
 from hazard_core.site import Site
 
 from . import synthetic_model as sm
 
-_TO_WGS84 = pyproj.Transformer.from_crs(2193, 4326)
 SITE_NZTM = np.array([5_430_000.0, 1_760_000.0])
-SITE = Site(*_TO_WGS84.transform(*SITE_NZTM), vs30=400.0, z1pt0=100.0, z2pt5=1.0)
+SITE = Site(*sm.nztm_to_lat_lon(SITE_NZTM), vs30=400.0, z1pt0=100.0, z2pt5=1.0)
 # Magnitude bins of the point source. The midpoint rule on these bins has a
 # relative error of less than 1e-6. The largest error is at the IML where the
 # truncation of the GMM distribution puts a kink in the integrand.
@@ -91,47 +81,29 @@ def point_set() -> RuptureSet:
     cdf = (1.0 - np.exp(-sm.POINT_BETA * (edges - sm.POINT_MMIN))) / (
         1.0 - np.exp(-sm.POINT_BETA * (sm.POINT_MMAX - sm.POINT_MMIN))
     )
-    mags = (edges[:-1] + edges[1:]) / 2.0
-    lat, lon = _TO_WGS84.transform(
-        SITE_NZTM[0], SITE_NZTM[1] + sm.POINT_EPICENTRAL_DISTANCE * 1e3
-    )
-    # The geographic strike that is NZTM north at the epicentre.
-    strike = -projection.nztm_bearing(lat, lon, 0.0)
-    ruptures = PointRuptures.from_hypocentres(
-        lat=lat,
-        lon=lon,
-        hypo_depth=sm.POINT_HYPO_DEPTH,
-        mag=mags,
-        strike=strike,
-        dip=90.0,
-        rake=0.0,
-        area=CScalingMSR(sm.POINT_MSR_C).median_area(mags, np.zeros_like(mags)),
-        aspect_ratio=sm.POINT_ASPECT_RATIO,
-        upper_seismogenic_depth=sm.POINT_USD,
-        lower_seismogenic_depth=sm.POINT_LSD,
+    ruptures = sm.synthetic_point_ruptures(
+        SITE_NZTM + np.array([0.0, sm.POINT_EPICENTRAL_DISTANCE * 1e3]),
+        (edges[:-1] + edges[1:]) / 2.0,
     )
     return RuptureSet(
         "synthetic", (ruptures,), sm.POINT_RATES[:, None] * np.diff(cdf)[None]
     )
 
 
-@pytest.fixture(scope="module")
-def reference() -> dict[str, np.ndarray]:
-    return sm.reference_set_curves()
+SETS = {"fault": fault_set, "point": point_set}
 
 
-@pytest.mark.parametrize(
-    ("name", "build"), [("fault", fault_set), ("point", point_set)]
-)
+@pytest.mark.parametrize("name", SETS)
 def test_set_curves_agree_with_the_reference(
-    reference: dict[str, np.ndarray], name: str, build: Callable[[], RuptureSet]
+    reference_set_curves: dict[str, np.ndarray], name: str
 ) -> None:
+    reference = reference_set_curves[name]
     curves = rupture_set_curves(
-        build(), SITE, GMMS, "PGA", sm.IMLS, sm.TRUNCATION_LEVEL
+        SETS[name](), SITE, GMMS, "PGA", sm.IMLS, sm.TRUNCATION_LEVEL
     )
-    assert curves.shape == reference[name].shape
+    assert curves.shape == reference.shape
     np.testing.assert_allclose(
-        curves, reference[name], rtol=1e-6, atol=1e-12 * reference[name].max()
+        curves, reference, rtol=1e-6, atol=1e-12 * reference.max()
     )
 
 
@@ -143,22 +115,22 @@ def test_point_rrup_is_the_reference_rrup() -> None:
     )
 
 
-def test_max_distance_removes_ruptures(reference: dict[str, np.ndarray]) -> None:
-    # The fault is at 10 km and the point source at 50 km or more.
-    for name, build in [("fault", fault_set), ("point", point_set)]:
-        curves = rupture_set_curves(
-            build(),
-            SITE,
-            GMMS,
-            "PGA",
-            sm.IMLS,
-            sm.TRUNCATION_LEVEL,
-            lambda mag: np.full_like(mag, 30.0),
-        )
-        expected = (
-            reference[name] if name == "fault" else np.zeros_like(reference[name])
-        )
-        np.testing.assert_allclose(curves, expected, rtol=1e-12)
+# The fault is at 10 km and the point source at 50 km or more, so a maximum
+# distance of 30 km keeps the fault and removes the point source.
+@pytest.mark.parametrize(("name", "scale"), [("fault", 1.0), ("point", 0.0)])
+def test_max_distance_removes_ruptures(
+    reference_set_curves: dict[str, np.ndarray], name: str, scale: float
+) -> None:
+    curves = rupture_set_curves(
+        SETS[name](),
+        SITE,
+        GMMS,
+        "PGA",
+        sm.IMLS,
+        sm.TRUNCATION_LEVEL,
+        lambda mag: np.full_like(mag, 30.0),
+    )
+    np.testing.assert_allclose(curves, scale * reference_set_curves[name], rtol=1e-12)
 
 
 def test_zero_rate_ruptures_are_removed() -> None:
