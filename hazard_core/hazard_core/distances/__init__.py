@@ -2,7 +2,7 @@
 
 from hazard_core.distances.faults import fault_distances
 from hazard_core.distances.metrics import Distances
-from hazard_core.distances.planes import plane_rrup_rjb, point_distances
+from hazard_core.distances.planes import plane_distances, point_distances
 from hazard_core.ruptures.faults import FaultRuptures
 from hazard_core.ruptures.points import PointRuptures
 from hazard_core.site import Site
@@ -10,7 +10,7 @@ from hazard_core.site import Site
 __all__ = [
     "Distances",
     "fault_distances",
-    "plane_rrup_rjb",
+    "plane_distances",
     "point_distances",
     "rupture_distances",
 ]

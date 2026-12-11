@@ -11,6 +11,9 @@ import pyproj
 _WGS84_TO_NZTM = pyproj.Transformer.from_crs(4326, 2193)
 _NZTM = pyproj.Proj(2193)
 
+# The core stores the geometry in metres and gives distances in km.
+M_PER_KM = 1e3
+
 
 def to_nztm(lat: np.ndarray | float, lon: np.ndarray | float) -> np.ndarray:
     """Convert WGS84 latitude and longitude to NZTM coordinates.
@@ -39,13 +42,10 @@ def to_nztm(lat: np.ndarray | float, lon: np.ndarray | float) -> np.ndarray:
     return nztm
 
 
-def nztm_bearing(
-    lat: np.ndarray | float, lon: np.ndarray | float, bearing: np.ndarray | float
-) -> np.ndarray:
-    """Convert a geographic bearing at a location to a bearing in NZTM.
-
-    The NZTM bearing is the geographic bearing minus the meridian convergence
-    at the location.
+def nztm_factors(
+    lat: np.ndarray | float, lon: np.ndarray | float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the NZTM meridian convergence and point scale factor at a location.
 
     Parameters
     ----------
@@ -53,41 +53,20 @@ def nztm_bearing(
         Latitude in degrees.
     lon : np.ndarray or float
         Longitude in degrees.
-    bearing : np.ndarray or float
-        Bearing in degrees clockwise from true north.
 
     Returns
     -------
-    np.ndarray
-        Bearing in degrees clockwise from the NZTM grid north.
+    convergence : np.ndarray
+        The meridian convergence in degrees. A geographic bearing minus the
+        convergence is the bearing clockwise from the NZTM grid north.
+    scale : np.ndarray
+        The point scale factor. A short distance on the ellipsoid, times the
+        scale factor, is the distance in NZTM coordinates. The factor is
+        between 0.9996 and about 1.002 in New Zealand.
     """
-    convergence = _NZTM.get_factors(
+    factors = _NZTM.get_factors(
         np.asarray(lon, dtype=np.float64), np.asarray(lat, dtype=np.float64)
-    ).meridian_convergence
-    return np.asarray(bearing) - convergence
-
-
-def nztm_scale(lat: np.ndarray | float, lon: np.ndarray | float) -> np.ndarray:
-    """Return the NZTM point scale factor at a location.
-
-    A short distance on the ellipsoid, times the scale factor, is the
-    distance in NZTM coordinates. The factor is between 0.9996 and about
-    1.002 in New Zealand.
-
-    Parameters
-    ----------
-    lat : np.ndarray or float
-        Latitude in degrees.
-    lon : np.ndarray or float
-        Longitude in degrees.
-
-    Returns
-    -------
-    np.ndarray
-        The point scale factor.
-    """
-    return np.asarray(
-        _NZTM.get_factors(
-            np.asarray(lon, dtype=np.float64), np.asarray(lat, dtype=np.float64)
-        ).meridional_scale
+    )
+    return np.asarray(factors.meridian_convergence), np.asarray(
+        factors.meridional_scale
     )

@@ -22,9 +22,8 @@ import numpy as np
 from source_modelling import gc2_distances
 from source_modelling.sources import Fault, Plane
 
+from hazard_core.projection import M_PER_KM
 from hazard_core.ruptures.parameters import RuptureParameters
-
-_M_TO_KM = 1e-3
 
 
 def _check_offsets(offsets: np.ndarray, size: int, name: str) -> None:
@@ -227,10 +226,8 @@ class FaultRuptures:
         counts = np.diff(self.section_planes)[self.section_index]
         starts = np.cumulative_sum(counts, include_initial=True)
         segment_position = np.repeat(np.arange(len(self.section_index)), counts)
-        segment_plane = (
-            self.section_planes[self.section_index][segment_position]
-            + np.arange(starts[-1])
-            - starts[segment_position]
+        segment_plane = np.arange(starts[-1]) + np.repeat(
+            self.section_planes[self.section_index] - starts[:-1], counts
         )
         return segment_plane, segment_position, starts[self.rupture_sections]
 
@@ -254,9 +251,9 @@ class FaultRuptures:
                 np.degrees(
                     np.arcsin(np.abs(bounds[:, 3, 2] - bounds[:, 0, 2]) / width)
                 ),
-                width * _M_TO_KM,
-                bounds[:, 0, 2] * _M_TO_KM,
-                bounds[:, 3, 2] * _M_TO_KM,
+                width / M_PER_KM,
+                bounds[:, 0, 2] / M_PER_KM,
+                bounds[:, 3, 2] / M_PER_KM,
             ]
         )
         weights = area[segment_plane]
@@ -300,15 +297,16 @@ class FaultRuptures:
                 np.concatenate((starts, ends))
             )
             directions = ends - starts
+            strike = p_end - p_origin
             corrected = gc2_distances.strike_corrected_directions(
-                directions,
-                (p_end - p_origin) / np.linalg.norm(p_end - p_origin),
+                directions, strike / np.linalg.norm(strike)
             )
             b_hat = corrected.sum(axis=0)
-            if np.isclose(np.linalg.norm(b_hat), 0.0):
+            norm = np.linalg.norm(b_hat)
+            if np.isclose(norm, 0.0):
                 raise ValueError("A rupture has a nominal strike of zero length.")
-            b_hat /= np.linalg.norm(b_hat)
-            if np.dot(p_end - p_origin, b_hat) < 0:
+            b_hat /= norm
+            if np.dot(strike, b_hat) < 0:
                 p_origin = p_end
             is_reversed = np.any(corrected != directions, axis=1)
             reversed_sections[start:end] = is_reversed
@@ -319,13 +317,10 @@ class FaultRuptures:
         # The distance along the section from its stored start to the start
         # of each plane.
         cumulative = np.cumulative_sum(trace_lengths, include_initial=True)
-        section_of_plane = np.repeat(
-            np.arange(len(self.section_planes) - 1), np.diff(self.section_planes)
+        before = cumulative[:-1] - np.repeat(
+            cumulative[self.section_planes[:-1]], np.diff(self.section_planes)
         )
-        before = (
-            cumulative[:-1] - cumulative[self.section_planes[:-1]][section_of_plane]
-        )
-        section_lengths = np.add.reduceat(trace_lengths, self.section_planes[:-1])
+        section_lengths = np.diff(cumulative[self.section_planes])
 
         segment_plane, segment_position, segment_offsets = self._segments
         segment_reversed = reversed_sections[segment_position]

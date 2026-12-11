@@ -11,38 +11,10 @@ from hazard_core.site import Site
 
 from . import synthetic_model as sm
 
-_TO_WGS84 = pyproj.Transformer.from_crs(2193, 4326)
 SITE_NZTM = np.array([5_400_000.0, 1_750_000.0])
-SITE_LAT, SITE_LON = _TO_WGS84.transform(*SITE_NZTM)
-SCALE = projection.nztm_scale(SITE_LAT, SITE_LON)
+SITE_LAT, SITE_LON = sm.nztm_to_lat_lon(SITE_NZTM)
+SCALE = projection.nztm_factors(SITE_LAT, SITE_LON)[1]
 SITE = Site(lat=SITE_LAT, lon=SITE_LON, vs30=400.0, z1pt0=100.0, z2pt5=1.0)
-
-
-def single_point(
-    mag: np.ndarray,
-    dip: float,
-    hypo_depth: float,
-    strike_nztm: float = 0.0,
-    offset_km: tuple[float, float] = (0.0, 0.0),
-) -> PointRuptures:
-    lat, lon = _TO_WGS84.transform(*(SITE_NZTM + np.asarray(offset_km) * 1e3))
-    # The strike that gives the NZTM strike `strike_nztm` at the epicentre.
-    strike = strike_nztm + (
-        strike_nztm - projection.nztm_bearing(lat, lon, strike_nztm)
-    )
-    return PointRuptures.from_hypocentres(
-        lat=lat,
-        lon=lon,
-        hypo_depth=hypo_depth,
-        mag=mag,
-        strike=strike,
-        dip=dip,
-        rake=0.0,
-        area=CScalingMSR(sm.POINT_MSR_C).median_area(mag, np.zeros_like(mag)),
-        aspect_ratio=sm.POINT_ASPECT_RATIO,
-        upper_seismogenic_depth=sm.POINT_USD,
-        lower_seismogenic_depth=sm.POINT_LSD,
-    )
 
 
 def test_msr_areas() -> None:
@@ -60,7 +32,7 @@ def test_msr_areas() -> None:
 @pytest.mark.parametrize("dip", [30.0, 60.0, 90.0])
 def test_plane_area_is_the_msr_area(dip: float) -> None:
     mags = np.linspace(4.0, 8.5, 46)
-    ruptures = single_point(mags, dip=dip, hypo_depth=8.0)
+    ruptures = sm.synthetic_point_ruptures(SITE_NZTM, mags, dip=dip, hypo_depth=8.0)
     bounds = ruptures.plane_bounds
     # NZTM lengths are the true lengths times the scale factor at the epicentre.
     scale = SCALE * 1e3
@@ -93,8 +65,8 @@ def test_synthetic_model_rrup() -> None:
     # The synthetic model point source: vertical strike-slip planes, the site
     # 50 km from the epicentre perpendicular to the strike.
     mags = np.linspace(sm.POINT_MMIN, sm.POINT_MMAX, 21)
-    ruptures = single_point(
-        mags, 90.0, sm.POINT_HYPO_DEPTH, offset_km=(0.0, sm.POINT_EPICENTRAL_DISTANCE)
+    ruptures = sm.synthetic_point_ruptures(
+        SITE_NZTM + np.array([0.0, sm.POINT_EPICENTRAL_DISTANCE * 1e3]), mags
     )
     np.testing.assert_allclose(
         point_distances(ruptures, SITE).rrup, sm.point_rrup(mags), rtol=1e-9
@@ -107,7 +79,7 @@ def test_vertical_shift_along_the_dip() -> None:
     # clipped to 20 / sin(45) = 28.28 km, so the height is 20 km. A hypocentre
     # at 4 km gives a top at -6 km, so the plane moves down 6 km and 6 km east
     # (the dip direction, because the strike is north).
-    ruptures = single_point(np.array([7.2]), 45.0, 4.0)
+    ruptures = sm.synthetic_point_ruptures(SITE_NZTM, np.array([7.2]), 45.0, 4.0)
     params = ruptures.parameters
     np.testing.assert_allclose([params.ztor[0], params.zbot[0]], [0.0, 20.0], atol=1e-9)
     np.testing.assert_allclose(params.hypo_depth, 4.0)
@@ -117,7 +89,7 @@ def test_vertical_shift_along_the_dip() -> None:
 
     # Mw 6.0, dip 45: W = sqrt(100 / 1.3) = 8.77 km, height 6.20 km. A
     # hypocentre at 19 km gives a bottom at 22.1 km, so the plane moves up.
-    ruptures = single_point(np.array([6.0]), 45.0, 19.0)
+    ruptures = sm.synthetic_point_ruptures(SITE_NZTM, np.array([6.0]), 45.0, 19.0)
     height = np.sqrt(100.0 / 1.3) * np.sin(np.radians(45.0))
     np.testing.assert_allclose(ruptures.parameters.zbot, 20.0, atol=1e-9)
     np.testing.assert_allclose(ruptures.parameters.ztor, 20.0 - height, atol=1e-9)
@@ -174,4 +146,4 @@ def test_corners_agree_with_geodesic_moves() -> None:
 
 def test_hypocentre_outside_the_layer_is_an_error() -> None:
     with pytest.raises(ValueError, match="seismogenic layer"):
-        single_point(np.array([6.0]), 90.0, 25.0)
+        sm.synthetic_point_ruptures(SITE_NZTM, np.array([6.0]), 90.0, 25.0)

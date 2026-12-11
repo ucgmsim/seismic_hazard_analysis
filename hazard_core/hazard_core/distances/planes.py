@@ -4,10 +4,9 @@ import numpy as np
 from source_modelling import gc2_distances
 
 from hazard_core.distances.metrics import Distances
+from hazard_core.projection import M_PER_KM
 from hazard_core.ruptures.points import PointRuptures
 from hazard_core.site import Site
-
-_M_TO_KM = 1e-3
 
 
 def _segment_distance(
@@ -44,13 +43,14 @@ def _segment_distance(
     return np.linalg.norm(point - start - fraction[:, None] * direction, axis=-1)
 
 
-def plane_rrup_rjb(
+def plane_distances(
     bounds: np.ndarray, point: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return the rupture and Joyner-Boore distances from a point to each plane.
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Return the distances and GC2 segment coordinates of a point for each plane.
 
-    The results agree with ``Plane.rrup_distance`` and ``Plane.rjb_distance``
-    of ``source_modelling``.
+    The rrup and rjb agree with ``Plane.rrup_distance`` and
+    ``Plane.rjb_distance`` of ``source_modelling``. The t and u come from
+    ``gc2_distances.segment_rx_ry`` for the top edge of each plane.
 
     Parameters
     ----------
@@ -68,6 +68,12 @@ def plane_rrup_rjb(
     rjb : np.ndarray
         The closest horizontal distance from the point to the surface
         projection of each plane, in metres.
+    t : np.ndarray
+        The GC2 segment t coordinate (rx) of the point for each plane, in
+        metres.
+    u : np.ndarray
+        The GC2 segment u coordinate (ry) of the point for each plane, in
+        metres.
     """
     edges = [(bounds[:, i], bounds[:, (i + 1) % 4]) for i in range(4)]
 
@@ -110,7 +116,8 @@ def plane_rrup_rjb(
             [_segment_distance(a[:, :2], b[:, :2], point[:2]) for a, b in edges], axis=0
         ),
     )
-    return rrup, rjb
+    t, u = gc2_distances.segment_rx_ry(bounds[:, :2, :2], point[:2])
+    return rrup, rjb, t[:, 0], u[:, 0]
 
 
 def point_distances(ruptures: PointRuptures, site: Site) -> Distances:
@@ -131,15 +138,13 @@ def point_distances(ruptures: PointRuptures, site: Site) -> Distances:
     Distances
         The distances in km.
     """
-    point = site.nztm
-    rrup, rjb = plane_rrup_rjb(ruptures.plane_bounds, point)
-    rx, ry = gc2_distances.segment_rx_ry(ruptures.plane_bounds[:, :2, :2], point[:2])
+    rrup, rjb, t, u = plane_distances(ruptures.plane_bounds, site.nztm)
     length = np.linalg.norm(
         ruptures.plane_bounds[:, 1, :2] - ruptures.plane_bounds[:, 0, :2], axis=-1
     )
     return Distances(
-        rrup=rrup * _M_TO_KM,
-        rjb=rjb * _M_TO_KM,
-        rx=rx[:, 0] * _M_TO_KM,
-        ry0=np.maximum(0.0, np.maximum(-ry[:, 0], ry[:, 0] - length)) * _M_TO_KM,
+        rrup=rrup / M_PER_KM,
+        rjb=rjb / M_PER_KM,
+        rx=t / M_PER_KM,
+        ry0=np.maximum(0.0, np.maximum(-u, u - length)) / M_PER_KM,
     )

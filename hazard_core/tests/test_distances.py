@@ -8,21 +8,17 @@ import pytest
 from source_modelling import sources
 
 from hazard_core import projection
-from hazard_core.distances import fault_distances, plane_rrup_rjb, point_distances
+from hazard_core.distances import fault_distances, plane_distances, point_distances
 from hazard_core.ruptures import FaultRuptures, PointRuptures
 from hazard_core.site import Site
 
-_TO_WGS84 = pyproj.Transformer.from_crs(2193, 4326)
+from . import synthetic_model as sm
+
 ORIGIN_NZTM = np.array([5_180_000.0, 1_570_000.0])
 
 
-def nztm_to_lat_lon(northing_easting: np.ndarray) -> np.ndarray:
-    lat, lon = _TO_WGS84.transform(northing_easting[..., 0], northing_easting[..., 1])
-    return np.stack([lat, lon], axis=-1)
-
-
 def site_at(offset_km: np.ndarray) -> Site:
-    lat, lon = nztm_to_lat_lon(ORIGIN_NZTM + np.asarray(offset_km) * 1e3)
+    lat, lon = sm.nztm_to_lat_lon(ORIGIN_NZTM + np.asarray(offset_km) * 1e3)
     return Site(lat=lat, lon=lon, vs30=400.0, z1pt0=100.0, z2pt5=1.0)
 
 
@@ -39,7 +35,7 @@ def trace_fault(
     dip_dir: float,
 ) -> sources.Fault:
     """A fault from a trace of (north, east) offsets in km from the origin."""
-    trace = nztm_to_lat_lon(ORIGIN_NZTM + np.array(trace_km) * 1e3)
+    trace = sm.nztm_to_lat_lon(ORIGIN_NZTM + np.array(trace_km) * 1e3)
     return sources.Fault.from_trace_points(
         trace, dtop=dtop, dbottom=dbottom, dip=dip, dip_dir_nztm=dip_dir
     )
@@ -198,11 +194,11 @@ def test_area_weighted_rupture_parameters(fault_ruptures: FaultRuptures) -> None
 
 
 @pytest.mark.parametrize("site", sites_around(10, 40.0, seed=3))
-def test_plane_rrup_rjb_agree_with_source_modelling(site: Site) -> None:
+def test_plane_distances_agree_with_source_modelling(site: Site) -> None:
     rng = np.random.default_rng(4)
     planes = [
         sources.Plane.from_centroid_strike_dip(
-            centroid=nztm_to_lat_lon(ORIGIN_NZTM + rng.uniform(-20e3, 20e3, 2)),
+            centroid=sm.nztm_to_lat_lon(ORIGIN_NZTM + rng.uniform(-20e3, 20e3, 2)),
             dip=rng.uniform(10.0, 90.0),
             length=rng.uniform(1.0, 30.0),
             width=float(width),
@@ -212,7 +208,9 @@ def test_plane_rrup_rjb_agree_with_source_modelling(site: Site) -> None:
         )
         for width, dtop in zip(rng.uniform(1.0, 20.0, 30), rng.uniform(0.0, 10.0, 30))
     ]
-    rrup, rjb = plane_rrup_rjb(np.stack([plane.bounds for plane in planes]), site.nztm)
+    rrup, rjb, _, _ = plane_distances(
+        np.stack([plane.bounds for plane in planes]), site.nztm
+    )
     point = site_lat_lon_depth(site)[None]
     np.testing.assert_allclose(
         rrup, [plane.rrup_distance(point) for plane in planes], rtol=1e-9
@@ -237,7 +235,7 @@ def test_projection_agrees_with_a_geodesic() -> None:
     move = projection.to_nztm(lat_end, lon_end) - projection.to_nztm(lat, lon)
     expected = np.degrees(np.arctan2(move[:, 1], move[:, 0]))
     difference = (
-        projection.nztm_bearing(lat, lon, bearing) - expected + 180.0
+        bearing - projection.nztm_factors(lat, lon)[0] - expected + 180.0
     ) % 360.0 - 180.0
     np.testing.assert_allclose(difference, 0.0, atol=1e-5)
 
@@ -245,7 +243,7 @@ def test_projection_agrees_with_a_geodesic() -> None:
 def test_point_distances_agree_with_source_modelling() -> None:
     rng = np.random.default_rng(6)
     n = 40
-    lat_lon = nztm_to_lat_lon(ORIGIN_NZTM + rng.uniform(-30e3, 30e3, (n, 2)))
+    lat_lon = sm.nztm_to_lat_lon(ORIGIN_NZTM + rng.uniform(-30e3, 30e3, (n, 2)))
     ruptures = PointRuptures.from_hypocentres(
         lat=lat_lon[:, 0],
         lon=lat_lon[:, 1],

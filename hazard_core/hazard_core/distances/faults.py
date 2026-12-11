@@ -15,51 +15,10 @@ import numpy as np
 from source_modelling import gc2_distances
 
 from hazard_core.distances.metrics import Distances
-from hazard_core.distances.planes import plane_rrup_rjb
+from hazard_core.distances.planes import plane_distances
+from hazard_core.projection import M_PER_KM
 from hazard_core.ruptures.faults import FaultRuptures
 from hazard_core.site import Site
-
-_M_TO_KM = 1e-3
-
-
-def _segment_weights(
-    lengths: np.ndarray, t: np.ndarray, u: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return the GC2 weight of each segment, and the segments under the site.
-
-    The weights come from ``gc2_distances.segment_weights``. That function
-    gives a special value when the site is on a segment (``t = 0`` and
-    ``0 <= u <= l``). The GC2 rule then uses that segment only. Many
-    ruptures share a segment, so this function marks these segments and
-    the caller applies the rule per rupture.
-
-    Parameters
-    ----------
-    lengths : np.ndarray
-        The length of each segment.
-    t : np.ndarray
-        The segment t coordinate (rx) of the site for each segment.
-    u : np.ndarray
-        The segment u coordinate (ry) of the site for each segment.
-
-    Returns
-    -------
-    weights : np.ndarray
-        The weight of each segment. The weight is 0 for a segment under the
-        site.
-    on_segment : np.ndarray
-        True for each segment under the site.
-    """
-    on_segment = (
-        np.isclose(t, 0.0)
-        & ((u >= 0) | np.isclose(u, 0.0))
-        & ((u <= lengths) | np.isclose(u, lengths))
-    )
-    weights = np.zeros_like(t)
-    weights[~on_segment] = gc2_distances.segment_weights(
-        lengths[~on_segment], t[~on_segment, None], u[~on_segment, None]
-    )[:, 0]
-    return weights, on_segment
 
 
 def fault_distances(ruptures: FaultRuptures, site: Site) -> Distances:
@@ -84,10 +43,11 @@ def fault_distances(ruptures: FaultRuptures, site: Site) -> Distances:
     Distances
         The distances in km.
     """
-    point = site.nztm
     section_starts = ruptures.section_planes[:-1]
     rupture_starts = ruptures.rupture_sections[:-1]
-    plane_rrup, plane_rjb = plane_rrup_rjb(ruptures.plane_bounds, point)
+    plane_rrup, plane_rjb, plane_t, plane_u = plane_distances(
+        ruptures.plane_bounds, site.nztm
+    )
     rrup, rjb = (
         np.minimum.reduceat(
             np.minimum.reduceat(plane_values, section_starts)[ruptures.section_index],
@@ -96,14 +56,20 @@ def fault_distances(ruptures: FaultRuptures, site: Site) -> Distances:
         for plane_values in (plane_rrup, plane_rjb)
     )
 
+    # gc2_distances.segment_weights has a special value for a site on a segment.
+    # Mark these segments here, and apply the GC2 rule per rupture below.
     lengths = ruptures.trace_lengths
-    plane_t, plane_u = (
-        values[:, 0]
-        for values in gc2_distances.segment_rx_ry(
-            ruptures.plane_bounds[:, :2, :2], point[:2]
-        )
+    plane_on_segment = (
+        np.isclose(plane_t, 0.0)
+        & ((plane_u >= 0) | np.isclose(plane_u, 0.0))
+        & ((plane_u <= lengths) | np.isclose(plane_u, lengths))
     )
-    plane_weights, plane_on_segment = _segment_weights(lengths, plane_t, plane_u)
+    plane_weights = np.zeros_like(plane_t)
+    plane_weights[~plane_on_segment] = gc2_distances.segment_weights(
+        lengths[~plane_on_segment],
+        plane_t[~plane_on_segment, None],
+        plane_u[~plane_on_segment, None],
+    )[:, 0]
 
     gc2 = ruptures.gc2
     plane = gc2.segment_plane
@@ -127,9 +93,9 @@ def fault_distances(ruptures: FaultRuptures, site: Site) -> Distances:
     rx = np.add.reduceat(weights * t, segment_starts) / weight_sums
     u_mean = np.add.reduceat(weights * u, segment_starts) / weight_sums
     return Distances(
-        rrup=rrup * _M_TO_KM,
-        rjb=rjb * _M_TO_KM,
-        rx=rx * _M_TO_KM,
+        rrup=rrup / M_PER_KM,
+        rjb=rjb / M_PER_KM,
+        rx=rx / M_PER_KM,
         ry0=np.maximum(0.0, np.maximum(gc2.u_min - u_mean, u_mean - gc2.u_max))
-        * _M_TO_KM,
+        / M_PER_KM,
     )

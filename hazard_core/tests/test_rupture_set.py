@@ -7,7 +7,6 @@ from hazard_core.distances import Distances
 from hazard_core.ruptures import (
     FaultRuptures,
     PointRuptures,
-    RuptureParameters,
     RuptureSet,
 )
 
@@ -83,4 +82,3 @@ def test_fault_ruptures_check_the_indices() -> None:
             mag=np.array([6.0, 6.0]),
             rake=np.array([0.0, 0.0]),
         )
-    assert isinstance(point_block(2).parameters, RuptureParameters)

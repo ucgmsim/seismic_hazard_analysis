@@ -37,11 +37,16 @@ constant sigma and a truncated normal distribution. The GMM branches change
 
 The reference calculation integrates the hazard integral numerically with
 ``scipy.integrate.quad``. It does not use the core. The core results must
-agree with it (phase 3 gate).
+agree with it (phase 3 gate). Only the test helpers at the end of the module
+use the core.
 """
 
 import numpy as np
+import pyproj
 from scipy import integrate, special
+
+from hazard_core import projection
+from hazard_core.ruptures import CScalingMSR, PointRuptures
 
 TRUNCATION_LEVEL = 3.0
 GMM_SIGMA = 0.6
@@ -204,4 +209,68 @@ def reference_combinations(
             * POINT_WEIGHTS[None, :, None]
             * GMM_BRANCH_WEIGHTS
         ).ravel(),
+    )
+
+
+_TO_WGS84 = pyproj.Transformer.from_crs(2193, 4326)
+
+
+def nztm_to_lat_lon(northing_easting: np.ndarray) -> np.ndarray:
+    """Convert NZTM coordinates to WGS84 latitude and longitude.
+
+    Parameters
+    ----------
+    northing_easting : np.ndarray
+        The NZTM ``(northing, easting)`` in metres, with a last axis of
+        length 2.
+
+    Returns
+    -------
+    np.ndarray
+        The ``(lat, lon)`` in degrees, with the shape of ``northing_easting``.
+    """
+    lat, lon = _TO_WGS84.transform(northing_easting[..., 0], northing_easting[..., 1])
+    return np.stack([lat, lon], axis=-1)
+
+
+def synthetic_point_ruptures(
+    epicentre_nztm: np.ndarray,
+    mag: np.ndarray,
+    dip: float = 90.0,
+    hypo_depth: float = POINT_HYPO_DEPTH,
+) -> PointRuptures:
+    """Build the core point-source ruptures of the synthetic point source.
+
+    The ruptures use the MSR, aspect ratio and seismogenic depths of the
+    synthetic model. The strike is NZTM north at the epicentre.
+
+    Parameters
+    ----------
+    epicentre_nztm : np.ndarray
+        The NZTM ``(northing, easting)`` of the epicentre in metres.
+    mag : np.ndarray
+        Moment magnitude of each rupture.
+    dip : float
+        Dip in degrees.
+    hypo_depth : float
+        Hypocentre depth in km.
+
+    Returns
+    -------
+    PointRuptures
+        One rupture for each magnitude.
+    """
+    lat, lon = nztm_to_lat_lon(epicentre_nztm)
+    return PointRuptures.from_hypocentres(
+        lat=lat,
+        lon=lon,
+        hypo_depth=hypo_depth,
+        mag=mag,
+        strike=projection.nztm_factors(lat, lon)[0],
+        dip=dip,
+        rake=0.0,
+        area=CScalingMSR(POINT_MSR_C).median_area(mag, 0.0),
+        aspect_ratio=POINT_ASPECT_RATIO,
+        upper_seismogenic_depth=POINT_USD,
+        lower_seismogenic_depth=POINT_LSD,
     )
