@@ -1,15 +1,16 @@
 """Phase 2 gate: the gm_models backend agrees with direct gm_models calls."""
 
+import dataclasses
 import itertools
 
 import gm_models
 import numpy as np
 import pandas as pd
 import pytest
-from gm_models import _core, constants
+from gm_models import constants
 
 from hazard_core.distances import Distances
-from hazard_core.gmm import GmModelsGMM, GroundMotionModel, core_im
+from hazard_core.gmm import GmModelsGMM, GroundMotionModel
 from hazard_core.ruptures import RuptureParameters
 from hazard_core.site import Site
 
@@ -77,14 +78,8 @@ def direct_run(
     """Run the model through the gm_models DataFrame API (Z1.0 in km)."""
     df = pd.DataFrame(
         {
-            **{
-                field: getattr(ruptures, field)
-                for field in ruptures.__dataclass_fields__
-            },
-            **{
-                field: getattr(distances, field)
-                for field in distances.__dataclass_fields__
-            },
+            **dataclasses.asdict(ruptures),
+            **dataclasses.asdict(distances),
             "vs30": site.vs30,
             "z1pt0": site.z1pt0 / 1e3,
             "z2pt5": site.z2pt5,
@@ -194,10 +189,8 @@ def test_missing_site_extra_is_an_error(
         GmModelsGMM("P_21", "SUBDUCTION_SLAB").evaluate(*inputs, site, "PGA")
 
 
-def test_core_im() -> None:
-    assert isinstance(core_im("PGA"), _core.IM.PGA)
-    sa = core_im("SA(0.75)")
-    assert isinstance(sa, _core.IM.SA)
-    assert sa.period == 0.75
+def test_unsupported_imt_is_an_error(
+    inputs: tuple[RuptureParameters, Distances],
+) -> None:
     with pytest.raises(ValueError, match="not supported"):
-        core_im("SA0.1")
+        GmModelsGMM("ASK_14", "ACTIVE_SHALLOW").evaluate(*inputs, SITES[0], "SA0.1")

@@ -31,7 +31,6 @@ _OPTIONAL_INPUTS: dict[str, float | bool] = {
 _BOOLEAN_INPUTS = {"backarc", "vs30measured", "is_aftershock"}
 _RUPTURE_INPUTS = {field.name for field in dataclasses.fields(RuptureParameters)}
 _DISTANCE_INPUTS = {field.name for field in dataclasses.fields(Distances)}
-_SITE_INPUTS = {"vs30", "z1pt0", "z2pt5"}
 _SA_PATTERN = re.compile(r"SA\((?P<period>[0-9.eE+-]+)\)")
 _SCALAR_IMTS = {"PGA": _core.IM.PGA, "PGV": _core.IM.PGV, "CAV": _core.IM.CAV}
 _MODELS: dict[str, gm_models.Model] = {
@@ -39,31 +38,6 @@ _MODELS: dict[str, gm_models.Model] = {
     for name in gm_models.__all__
     if isinstance(model := getattr(gm_models, name), gm_models.Model)
 }
-
-
-def core_im(imt: str) -> _core.IM:
-    """Convert an IMT name to a ``gm_models._core`` IM.
-
-    Parameters
-    ----------
-    imt : str
-        The IMT: ``"PGA"``, ``"PGV"``, ``"CAV"`` or ``"SA(period)"``.
-
-    Returns
-    -------
-    _core.IM
-        The ``gm_models._core`` IM.
-
-    Raises
-    ------
-    ValueError
-        If the IMT is not supported.
-    """
-    if imt in _SCALAR_IMTS:
-        return _SCALAR_IMTS[imt]()
-    if match := _SA_PATTERN.fullmatch(imt):
-        return _core.IM.SA(period=float(match["period"]))
-    raise ValueError(f"The IMT {imt!r} is not supported.")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -172,11 +146,27 @@ class GmModelsGMM:
         Raises
         ------
         ValueError
-            If the model needs an input that the arguments do not give.
+            If the IMT is not supported, or the model needs an input that the
+            arguments do not give.
         """
+        if imt in _SCALAR_IMTS:
+            im = _SCALAR_IMTS[imt]()
+        elif match := _SA_PATTERN.fullmatch(imt):
+            im = _core.IM.SA(period=float(match["period"]))
+        else:
+            raise ValueError(f"The IMT {imt!r} is not supported.")
         model = _MODELS[self.model]
         constructor = model.inputs[constants.TectType(self.tect_type)]
         n = len(ruptures)
+        # The standard site parameters take precedence over the extras, and
+        # the extras over the gm_models defaults.
+        site_values = {
+            **_OPTIONAL_INPUTS,
+            **site.extras,
+            "vs30": site.vs30,
+            "z1pt0": site.z1pt0,
+            "z2pt5": site.z2pt5,
+        }
         inputs = []
         for name in inspect.signature(constructor).parameters:
             if name in model.fixed:
@@ -185,10 +175,8 @@ class GmModelsGMM:
                 value = getattr(ruptures, name)
             elif name in _DISTANCE_INPUTS:
                 value = getattr(distances, name)
-            elif name in _SITE_INPUTS:
-                value = np.full(n, getattr(site, name))
-            elif name in site.extras or name in _OPTIONAL_INPUTS:
-                value = np.full(n, site.extras.get(name, _OPTIONAL_INPUTS.get(name)))
+            elif name in site_values:
+                value = np.full(n, site_values[name])
             else:
                 raise ValueError(
                     f"{self.model} needs the input {name!r}. Give it in the site extras."
@@ -198,9 +186,7 @@ class GmModelsGMM:
                     value, dtype=np.bool_ if name in _BOOLEAN_INPUTS else np.float64
                 )
             )
-        result = model.core(
-            constructor(*inputs), core_im(imt), *self._settings, **model.options
-        )
+        result = model.core(constructor(*inputs), im, *self._settings, **model.options)
         return GMMResult(
             ln_mean=result.ln_mean,
             std_total=result.std_total,
