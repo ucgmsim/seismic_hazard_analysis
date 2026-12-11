@@ -15,11 +15,17 @@ dependencies = [
     "numpy>=2.0",
     "pyproj>=3.6",
     "source-modelling>=2026.11.4",
+    "ucgmsim-gmm>=2026.11.1",
 ]
 
 [dependency-groups]
 dev = ["ruff", "deptry", "ty", "import-linter"]
-test = ["pytest", "pytest-cov", "scipy"]
+test = [
+    "pandas>=3.1.2",
+    "pytest",
+    "pytest-cov",
+    "scipy",
+]
 
 [tool.setuptools_scm]
 root = "../.."
