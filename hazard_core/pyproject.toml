@@ -1,0 +1,102 @@
+[build-system]
+requires = ["setuptools>=77", "setuptools-scm>=9"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hazard-core"
+authors = [{ name = "ucgmsim" }]
+description = "General probabilistic seismic hazard analysis (PSHA) core"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dynamic = ["version"]
+dependencies = []
+
+[dependency-groups]
+dev = ["ruff", "deptry", "ty", "import-linter"]
+test = ["pytest", "pytest-cov", "numpy", "scipy"]
+
+[tool.setuptools_scm]
+root = "../.."
+fallback_version = "0.0.0"
+
+# Each package is released from its own tags, e.g. hazard_core-v2027.1.1.
+[tool.setuptools_scm.scm.git]
+describe_command = "git describe --dirty --tags --long --match hazard_core-v*"
+
+[tool.setuptools.packages.find]
+include = ["hazard_core*"]
+
+[tool.setuptools.package-data]
+hazard_core = ["py.typed"]
+
+# The core must stay model-agnostic: it never imports a model package. Add
+# each new model package to forbidden_modules.
+[tool.importlinter]
+root_packages = ["hazard_core"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "hazard_core does not import model packages"
+type = "forbidden"
+source_modules = ["hazard_core"]
+forbidden_modules = ["nshm2022"]
+
+[tool.ruff.lint]
+extend-select = [
+  "I",
+  "W605",
+  "N",
+  "D101",
+  "D102",
+  "D103",
+  "D105",
+  "D107",
+  "UP032",
+  "UP035",
+  "ANN001",
+  "ANN201",
+  "ANN202",
+  "BLE001",
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.ruff.lint.isort]
+known-first-party = ["hazard_core", "nshm2022"]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["D104"]
+"tests/**.py" = ["D"]
+
+[tool.npdlint]
+include = ["hazard_core"]
+select = [
+  "GL05",
+  "GL08",
+  "GL10",
+  "PR01",
+  "PR02",
+  "PR03",
+  "PR04",
+  "PR05",
+  "PR06",
+  "PR07",
+  "RT01",
+  "RT02",
+  "RT03",
+  "RT04",
+  "YD01",
+  "NQ",
+]
+property-form = "type-line"
+
+[[tool.npdlint.scope]]
+match = { private = true }
+skip = true
+
+[tool.deptry]
+optional_dependencies_dev_groups = ["test"]
+
