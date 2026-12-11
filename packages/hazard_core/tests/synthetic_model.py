@@ -40,8 +40,6 @@ The reference calculation integrates the hazard integral numerically with
 agree with it (phase 3 gate).
 """
 
-import itertools
-
 import numpy as np
 from scipy import integrate, special
 
@@ -197,24 +195,13 @@ def reference_combinations(
     weights : np.ndarray
         The weight of each combination. The weights sum to 1.
     """
-    combinations = list(
-        itertools.product(
-            range(len(FAULT_RATES)),
-            range(len(POINT_RATES)),
-            range(len(GMM_BRANCH_C0)),
-        )
-    )
     return (
-        np.stack(
-            [
-                set_curves["fault"][f, g] + set_curves["point"][p, g]
-                for f, p, g in combinations
-            ]
+        (set_curves["fault"][:, None] + set_curves["point"][None]).reshape(
+            -1, len(IMLS)
         ),
-        np.array(
-            [
-                FAULT_WEIGHTS[f] * POINT_WEIGHTS[p] * GMM_BRANCH_WEIGHTS[g]
-                for f, p, g in combinations
-            ]
-        ),
+        (
+            FAULT_WEIGHTS[:, None, None]
+            * POINT_WEIGHTS[None, :, None]
+            * GMM_BRANCH_WEIGHTS
+        ).ravel(),
     )
