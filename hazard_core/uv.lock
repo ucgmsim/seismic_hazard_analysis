@@ -261,6 +261,7 @@ source = { editable = "." }
 dependencies = [
     { name = "numpy" },
     { name = "pyproj" },
+    { name = "scipy" },
     { name = "source-modelling" },
     { name = "ucgmsim-gmm" },
 ]
@@ -276,13 +277,13 @@ test = [
     { name = "pandas" },
     { name = "pytest" },
     { name = "pytest-cov" },
-    { name = "scipy" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "numpy", specifier = ">=2.0" },
     { name = "pyproj", specifier = ">=3.6" },
+    { name = "scipy", specifier = ">=1.13" },
     { name = "source-modelling", specifier = ">=2026.11.4" },
     { name = "ucgmsim-gmm", specifier = ">=2026.11.1" },
 ]
@@ -298,7 +299,6 @@ test = [
     { name = "pandas", specifier = ">=3.1.2" },
     { name = "pytest" },
     { name = "pytest-cov" },
-    { name = "scipy" },
 ]
 
 [[package]]
