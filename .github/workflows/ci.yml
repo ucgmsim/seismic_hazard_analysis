@@ -11,14 +11,14 @@ jobs:
   ci-hazard-core:
     uses: ucgmsim/meta-ci-action/.github/workflows/ci.yml@v2
     with:
-      working-directory: packages/hazard_core
+      working-directory: hazard_core
       package-dir: hazard_core
       uv-extra-args: "--all-groups"
 
   ci-nshm2022:
     uses: ucgmsim/meta-ci-action/.github/workflows/ci.yml@v2
     with:
-      working-directory: packages/nshm2022
+      working-directory: nshm2022
       package-dir: nshm2022
       uv-extra-args: "--all-groups"
 
@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: packages/hazard_core
+        working-directory: hazard_core
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
