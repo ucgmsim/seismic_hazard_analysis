@@ -11,11 +11,15 @@ license = "AGPL-3.0-or-later"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dynamic = ["version"]
-dependencies = []
+dependencies = [
+    "numpy>=2.0",
+    "pyproj>=3.6",
+    "source-modelling>=2026.11.4",
+]
 
 [dependency-groups]
 dev = ["ruff", "deptry", "ty", "import-linter"]
-test = ["pytest", "pytest-cov", "numpy", "scipy"]
+test = ["pytest", "pytest-cov", "scipy"]
 
 [tool.setuptools_scm]
 root = "../.."
