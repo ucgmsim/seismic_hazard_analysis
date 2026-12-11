@@ -10,3 +10,13 @@ over these combinations.
 
 The core never imports a model package. An import-linter contract in CI
 enforces this rule.
+
+## Examples
+
+`examples/synthetic_hazard.py` calculates a hazard curve for a small
+synthetic model, from the site and the rupture sets to the mean and the
+fractiles. Run it from this folder:
+
+```sh
+uv run python examples/synthetic_hazard.py
+```
