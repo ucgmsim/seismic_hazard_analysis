@@ -200,31 +200,27 @@ def main(
                 tect_rupture_df["rate"].to_numpy()[None, :],
                 tect_rupture_df,
             )
-            for period in PERIODS:
 
-                def gm_pred_fn(
-                    df: pd.DataFrame,
-                    tect_type: gmm.constants.TectType = tect_type,
-                    period: float = period,
-                ) -> tuple[np.ndarray, np.ndarray]:
-                    gm_ds = gmm.run_nshm2022(tect_type, df, "pSA", [period])
-                    return (
-                        gm_ds["ln_mean"].values[None, :, 0],
-                        gm_ds["std_total"].values[None, :, 0],
-                    )
-
-                hazard[(f"{source_type}_{tect_type_str}", period)] = (
-                    hc.compute_parametric_hazard(rupture_set, gm_pred_fn, IMLS)[0, 0]
+            def gm_pred_fn(
+                df: pd.DataFrame, tect_type: gmm.constants.TectType = tect_type
+            ) -> tuple[np.ndarray, np.ndarray]:
+                gm_ds = gmm.run_nshm2022(tect_type, df, "pSA", PERIODS)
+                return (
+                    gm_ds["ln_mean"].values[None],
+                    gm_ds["std_total"].values[None],
                 )
-                print(f"Done {source_type} {tect_type_str} pSA({period})")
 
-    pd.DataFrame(
+            tect_hazard = hc.compute_parametric_hazard(rupture_set, gm_pred_fn, IMLS)
+            for period, period_hazard in zip(PERIODS, tect_hazard[0, 0], strict=True):
+                hazard[(f"{source_type}_{tect_type_str}", period)] = period_hazard
+            print(f"Done {source_type} {tect_type_str}")
+
+    df = pd.DataFrame(
         list(hazard.values()),
         index=pd.MultiIndex.from_tuples(hazard, names=["rupture_set", "period"]),
         columns=IMLS,
-    ).to_csv(output_ffp)
-
-    print("wtf")
+    )
+    df.to_csv(output_ffp)
 
 
 if __name__ == "__main__":
