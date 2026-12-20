@@ -44,7 +44,7 @@ include_external_packages = true
 name = "hazard_core does not import model packages"
 type = "forbidden"
 source_modules = ["hazard_core"]
-forbidden_modules = ["nshm2022"]
+forbidden_modules = []
 
 [tool.ruff.lint]
 extend-select = [
@@ -68,7 +68,7 @@ extend-select = [
 convention = "numpy"
 
 [tool.ruff.lint.isort]
-known-first-party = ["hazard_core", "nshm2022"]
+known-first-party = ["hazard_core"]
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["D104"]

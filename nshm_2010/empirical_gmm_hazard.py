@@ -25,6 +25,7 @@ combined into one ln-normal distribution (`ln_mean` and `std_total` of
 and tectonic type).
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated
 
@@ -42,6 +43,8 @@ PERIODS = [0.01, 0.1, 0.2, 0.5, 1.0, 2.0, 3.0, 5.0, 10.0]
 IMLS = np.geomspace(1e-4, 5.0, 100)  # g
 # Ruptures further than this from the site (km) are ignored.
 MAX_RRUP = 500.0
+# Ruptures per thread task. The GMMs release the GIL, so the chunks run in parallel.
+CHUNK_SIZE = 5000
 
 
 def get_fault_rupture_df(fault_erf_df: pd.DataFrame, site: np.ndarray) -> pd.DataFrame:
@@ -196,10 +199,6 @@ def main(
         )
         for tect_type_str, tect_rupture_df in rupture_df.groupby("tectonic_type"):
             tect_type = gmm.constants.TectType(tect_type_str)
-            rupture_set = hc.RuptureSet(
-                tect_rupture_df["rate"].to_numpy()[None, :],
-                tect_rupture_df,
-            )
 
             def gm_pred_fn(
                 df: pd.DataFrame, tect_type: gmm.constants.TectType = tect_type
@@ -210,7 +209,18 @@ def main(
                     gm_ds["std_total"].values[None],
                 )
 
-            tect_hazard = hc.compute_parametric_hazard(rupture_set, gm_pred_fn, IMLS)
+            def chunk_hazard(chunk_df: pd.DataFrame) -> np.ndarray:
+                rupture_set = hc.RuptureSet(
+                    chunk_df["rate"].to_numpy()[None, :], chunk_df
+                )
+                return hc.compute_parametric_hazard(rupture_set, gm_pred_fn, IMLS)
+
+            chunk_dfs = [
+                tect_rupture_df.iloc[i : i + CHUNK_SIZE]
+                for i in range(0, len(tect_rupture_df), CHUNK_SIZE)
+            ]
+            with ThreadPoolExecutor() as executor:
+                tect_hazard = sum(executor.map(chunk_hazard, chunk_dfs))
             for period, period_hazard in zip(PERIODS, tect_hazard[0, 0], strict=True):
                 hazard[(f"{source_type}_{tect_type_str}", period)] = period_hazard
             print(f"Done {source_type} {tect_type_str}")

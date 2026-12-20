@@ -8,10 +8,8 @@ import pandas as pd
 
 RESOURCES_DIR = Path(__file__).parent / "resources"
 FAULT_ERF_FFP = RESOURCES_DIR / "NZ_FLTmodel_2010.txt"
-DS_ERF_FFP = RESOURCES_DIR / "NZ_DSmodel_2015.txt"
-DS_BACKGROUND_FFP = (
-    RESOURCES_DIR / "NZBCK2015_Chch50yearsAftershock_OpenSHA_modType4.txt"
-)
+DS_ERF_FFP = RESOURCES_DIR / "NZ_DSmodel_2010.txt"
+DS_BACKGROUND_FFP = RESOURCES_DIR / "NZBCK211_OpenSHA.txt"
 
 
 def read_ds_erf(ffp: Path = DS_ERF_FFP) -> pd.DataFrame:
