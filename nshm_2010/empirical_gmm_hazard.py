@@ -25,6 +25,7 @@ combined into one ln-normal distribution (`ln_mean` and `std_total` of
 and tectonic type).
 """
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated
@@ -160,7 +161,9 @@ def main(
     ----------
     output_ffp : Path
         The output CSV file. Rows are (rupture set, period), columns are the
-        IMLs (g), values are the annual exceedance rates.
+        IMLs (g), values are the annual exceedance rates. The "total" rupture
+        set is the sum of all rupture sets. The run settings are saved next to
+        it, with a .json suffix.
     lat : float
         Site latitude.
     lon : float
@@ -230,7 +233,31 @@ def main(
         index=pd.MultiIndex.from_tuples(hazard, names=["rupture_set", "period"]),
         columns=IMLS,
     )
-    df.to_csv(output_ffp)
+    total_df = df.groupby(level="period").sum()
+    total_df.index = pd.MultiIndex.from_product([["total"], total_df.index])
+    pd.concat([df, total_df]).to_csv(output_ffp)
+    output_ffp.with_suffix(".json").write_text(
+        json.dumps(
+            {
+                "lat": lat,
+                "lon": lon,
+                "vs30": vs30,
+                "vs30measured": True,
+                "z1pt0_km": z1pt0,
+                "z2pt5_km": z2pt5,
+                "backarc": backarc,
+                "im": "pSA",
+                "iml_units": "g",
+                "gmm": "NSHM 2022 GMCM logic tree, moment-matched to one "
+                "ln-normal (gm_models.run_nshm2022), untruncated",
+                "max_rrup_km": MAX_RRUP,
+                "fault_erf": common.FAULT_ERF_FFP.name,
+                "ds_erf": common.DS_ERF_FFP.name,
+                "ds_background": common.DS_BACKGROUND_FFP.name,
+            },
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":
