@@ -241,6 +241,10 @@ wheels = [
 [[package]]
 name = "hazard-core"
 source = { editable = "." }
+dependencies = [
+    { name = "numpy" },
+    { name = "scipy" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -250,13 +254,15 @@ dev = [
     { name = "ty" },
 ]
 test = [
-    { name = "numpy" },
     { name = "pytest" },
     { name = "pytest-cov" },
-    { name = "scipy" },
 ]
 
 [package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=2.5.5" },
+    { name = "scipy", specifier = ">=1.18.1" },
+]
 
 [package.metadata.requires-dev]
 dev = [
@@ -266,10 +272,8 @@ dev = [
     { name = "ty" },
 ]
 test = [
-    { name = "numpy" },
     { name = "pytest" },
     { name = "pytest-cov" },
-    { name = "scipy" },
 ]
 
 [[package]]
