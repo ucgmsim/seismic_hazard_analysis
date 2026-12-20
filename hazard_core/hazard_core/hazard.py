@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
+from scipy import special
 
 
 @dataclass(frozen=True)
@@ -33,9 +34,7 @@ def compute_parametric_hazard[R](
 ) -> np.ndarray:
     """Calculate the hazard curves of a rupture set with a parametric GMM.
 
-    The ln IM of each rupture has a normal distribution. If
-    `truncation_level` is given, the distribution is truncated at that number
-    of standard deviations on both sides.
+    The ln IM of each rupture has an untruncated normal distribution.
 
     Parameters
     ----------
@@ -49,11 +48,20 @@ def compute_parametric_hazard[R](
     imls : np.ndarray
         Intensity measure levels.
 
-
     Returns
     -------
     np.ndarray
         Annual exceedance rates, with the shape (source branch, GMM branch,
         IML).
     """
-    pass
+    ln_mean, std = gm_pred_fn(rupture_set.ruptures)
+    ln_imls = np.log(imls)
+    hazard = []
+    for branch_ln_mean, branch_std in zip(ln_mean, std, strict=True):
+        # P(ln IM > ln iml) = Phi((ln_mean - ln_iml) / std). ndtr is the same as
+        # stats.norm.sf, but faster, as it skips the rv_continuous overhead.
+        excd_prob = special.ndtr(
+            (branch_ln_mean[:, None] - ln_imls[None, :]) / branch_std[:, None]
+        )
+        hazard.append(rupture_set.rates @ excd_prob)
+    return np.stack(hazard, axis=1)

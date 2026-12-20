@@ -9,6 +9,9 @@ import pandas as pd
 RESOURCES_DIR = Path(__file__).parent / "resources"
 FAULT_ERF_FFP = RESOURCES_DIR / "NZ_FLTmodel_2010.txt"
 DS_ERF_FFP = RESOURCES_DIR / "NZ_DSmodel_2015.txt"
+DS_BACKGROUND_FFP = (
+    RESOURCES_DIR / "NZBCK2015_Chch50yearsAftershock_OpenSHA_modType4.txt"
+)
 
 
 def read_ds_erf(ffp: Path = DS_ERF_FFP) -> pd.DataFrame:
@@ -26,6 +29,53 @@ def read_ds_erf(ffp: Path = DS_ERF_FFP) -> pd.DataFrame:
         columns annual_rec_prob and mw.
     """
     return pd.read_csv(ffp, index_col="rupture_name")
+
+
+def read_ds_background(ffp: Path = DS_BACKGROUND_FFP) -> pd.DataFrame:
+    """Read the distributed seismicity (DS) background file (OpenSHA format).
+
+    It gives the location, rake and dip of each DS source, which the DS ERF
+    file does not have.
+
+    Parameters
+    ----------
+    ffp : Path
+        The path to the DS background file.
+
+    Returns
+    -------
+    pd.DataFrame
+        One row per DS source, indexed by source_name (``lat_lon_depth``,
+        as in the DS ERF rupture names). Depth is in km.
+    """
+    background_df = pd.read_csv(
+        ffp,
+        skiprows=5,
+        sep=r"\s+",
+        header=None,
+        names=[
+            "a",
+            "b",
+            "mw_min",
+            "mw_cutoff",
+            "n_mags",
+            "tot_cum_rate",
+            "lat",
+            "lon",
+            "depth",
+            "rake",
+            "dip",
+            "tectonic_type",
+        ],
+    )
+    background_df.index = (
+        background_df["lat"].map("{:.1f}".format)
+        + "_"
+        + background_df["lon"].map("{:.1f}".format)
+        + "_"
+        + background_df["depth"].map("{:.1f}".format)
+    ).rename("source_name")
+    return background_df
 
 
 def read_fault_erf(ffp: Path = FAULT_ERF_FFP) -> pd.DataFrame:
