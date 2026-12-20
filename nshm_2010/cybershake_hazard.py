@@ -14,8 +14,6 @@
 #
 # [tool.uv.sources]
 # hazard-core = { path = "../hazard_core", editable = true }
-# source-modelling = { path = "../../source_modelling", editable = true }
-# ucgmsim-gmm = { path = "../../Empirical_Engine/gm_models" }
 # ucgmsim-imdb = { path = "../../imdb", editable = true }
 # ///
 """Compute the NSHM 2010 hazard with CyberShake NZ faults and empirical DS.

@@ -12,8 +12,6 @@
 #
 # [tool.uv.sources]
 # hazard-core = { path = "../hazard_core", editable = true }
-# source-modelling = { path = "../../source_modelling", editable = true }
-# ucgmsim-gmm = { path = "../../Empirical_Engine/gm_models" }
 # ///
 """Compute the NSHM 2010 hazard with the NZ NSHM 2022 empirical GMM logic tree.
 
