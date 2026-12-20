@@ -26,26 +26,15 @@ and tectonic type).
 """
 
 import json
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated
 
-import gm_models as gmm
-import hazard_core as hc
 import numpy as np
 import pandas as pd
 import typer
-from qcore import coordinates
 from source_modelling import sources
 
 import common
-
-PERIODS = [0.01, 0.1, 0.2, 0.5, 1.0, 2.0, 3.0, 5.0, 10.0]
-IMLS = np.geomspace(1e-4, 5.0, 100)  # g
-# Ruptures further than this from the site (km) are ignored.
-MAX_RRUP = 500.0
-# Ruptures per thread task. The GMMs release the GIL, so the chunks run in parallel.
-CHUNK_SIZE = 5000
 
 
 def get_fault_rupture_df(fault_erf_df: pd.DataFrame, site: np.ndarray) -> pd.DataFrame:
@@ -97,55 +86,6 @@ def get_fault_rupture_df(fault_erf_df: pd.DataFrame, site: np.ndarray) -> pd.Dat
     )
 
 
-def get_ds_rupture_df(
-    ds_erf_df: pd.DataFrame, background_df: pd.DataFrame, site: np.ndarray
-) -> pd.DataFrame:
-    """Get the GMM inputs of the DS (point source) ruptures for one site.
-
-    Parameters
-    ----------
-    ds_erf_df : pd.DataFrame
-        The DS ERF, from `common.read_ds_erf`.
-    background_df : pd.DataFrame
-        The DS sources, from `common.read_ds_background`.
-    site : np.ndarray
-        The site (lat, lon, depth), depth in metres.
-
-    Returns
-    -------
-    pd.DataFrame
-        The rupture parameters and site to source distances (km), with
-        OpenQuake column names, indexed by rupture name.
-    """
-    # Rupture names are "{source_name}--{mw}_{tectonic_type}".
-    source_df = background_df.loc[ds_erf_df.index.str.split("--").str[0]]
-    locations = source_df[["lat", "lon", "depth"]].to_numpy() * [1, 1, 1000]
-    rjb = coordinates.distance_between_wgs_depth_coordinates(
-        locations[:, :2], site[None, :2]
-    )
-    return pd.DataFrame(
-        {
-            "mag": ds_erf_df["mw"].to_numpy(),
-            "rake": source_df["rake"].to_numpy(),
-            "dip": source_df["dip"].to_numpy(),
-            "ztor": source_df["depth"].to_numpy(),
-            "zbot": source_df["depth"].to_numpy(),
-            "hypo_depth": source_df["depth"].to_numpy(),
-            "width": 0.0,
-            "rrup": coordinates.distance_between_wgs_depth_coordinates(
-                locations, site[None]
-            )
-            / 1000,
-            "rjb": rjb / 1000,
-            # As in CS200: Rx and Ry0 are set to Rjb for point sources.
-            "rx": rjb / 1000,
-            "ry0": rjb / 1000,
-            "tectonic_type": source_df["tectonic_type"].to_numpy(),
-        },
-        index=ds_erf_df.index,
-    )
-
-
 def main(
     output_ffp: Annotated[Path, typer.Argument(help="Output CSV file.")],
     lat: float = -43.5381,
@@ -183,9 +123,9 @@ def main(
 
     rupture_dfs = {
         # The ERF gives annual probabilities, convert them to annual rates.
-        "ds": get_ds_rupture_df(ds_erf_df, common.read_ds_background(), site).assign(
-            rate=-np.log1p(-ds_erf_df["annual_rec_prob"])
-        ),
+        "ds": common.get_ds_rupture_df(
+            ds_erf_df, common.read_ds_background(), site
+        ).assign(rate=-np.log1p(-ds_erf_df["annual_rec_prob"])),
         "fault": get_fault_rupture_df(fault_erf_df, site).assign(
             rate=1 / fault_erf_df["recur_int_median"]
         ),
@@ -193,45 +133,19 @@ def main(
 
     hazard = {}
     for source_type, rupture_df in rupture_dfs.items():
-        rupture_df = rupture_df.loc[rupture_df["rrup"] <= MAX_RRUP].assign(
+        hazard |= common.get_hazard(
+            source_type,
+            rupture_df,
             vs30=vs30,
-            vs30measured=True,
             z1pt0=z1pt0,
             z2pt5=z2pt5,
             backarc=backarc,
         )
-        for tect_type_str, tect_rupture_df in rupture_df.groupby("tectonic_type"):
-            tect_type = gmm.constants.TectType(tect_type_str)
-
-            def gm_pred_fn(
-                df: pd.DataFrame, tect_type: gmm.constants.TectType = tect_type
-            ) -> tuple[np.ndarray, np.ndarray]:
-                gm_ds = gmm.run_nshm2022(tect_type, df, "pSA", PERIODS)
-                return (
-                    gm_ds["ln_mean"].values[None],
-                    gm_ds["std_total"].values[None],
-                )
-
-            def chunk_hazard(chunk_df: pd.DataFrame) -> np.ndarray:
-                rupture_set = hc.RuptureSet(
-                    chunk_df["rate"].to_numpy()[None, :], chunk_df
-                )
-                return hc.compute_parametric_hazard(rupture_set, gm_pred_fn, IMLS)
-
-            chunk_dfs = [
-                tect_rupture_df.iloc[i : i + CHUNK_SIZE]
-                for i in range(0, len(tect_rupture_df), CHUNK_SIZE)
-            ]
-            with ThreadPoolExecutor() as executor:
-                tect_hazard = sum(executor.map(chunk_hazard, chunk_dfs))
-            for period, period_hazard in zip(PERIODS, tect_hazard[0, 0], strict=True):
-                hazard[(f"{source_type}_{tect_type_str}", period)] = period_hazard
-            print(f"Done {source_type} {tect_type_str}")
 
     df = pd.DataFrame(
         list(hazard.values()),
         index=pd.MultiIndex.from_tuples(hazard, names=["rupture_set", "period"]),
-        columns=IMLS,
+        columns=common.IMLS,
     )
     total_df = df.groupby(level="period").sum()
     total_df.index = pd.MultiIndex.from_product([["total"], total_df.index])
@@ -250,7 +164,7 @@ def main(
                 "iml_units": "g",
                 "gmm": "NSHM 2022 GMCM logic tree, moment-matched to one "
                 "ln-normal (gm_models.run_nshm2022), untruncated",
-                "max_rrup_km": MAX_RRUP,
+                "max_rrup_km": common.MAX_RRUP,
                 "fault_erf": common.FAULT_ERF_FFP.name,
                 "ds_erf": common.DS_ERF_FFP.name,
                 "ds_background": common.DS_BACKGROUND_FFP.name,

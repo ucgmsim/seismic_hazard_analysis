@@ -81,8 +81,8 @@ def _bad(**changes: np.ndarray) -> dict[str, np.ndarray]:
     ],
 )
 def test_invalid_inputs_raise(inputs: dict[str, np.ndarray], match: str) -> None:
-    rupture_set = hc.RuptureSet(inputs["rates"], (inputs["ln_mean"], inputs["std"]))
     with pytest.raises(ValueError, match=match):
+        rupture_set = hc.RuptureSet(inputs["rates"], (inputs["ln_mean"], inputs["std"]))
         hc.compute_parametric_hazard(rupture_set, lambda r: r, inputs["imls"])
 
 
