@@ -44,13 +44,12 @@ class RuptureSet[R]:
 
 def _check_imls(imls: np.ndarray, n_im: int) -> None:
     """Raise a ValueError if the IMLs are not (IML,) or (IM, IML) and > 0."""
-    if np.ndim(imls) not in (1, 2) or (
-        np.ndim(imls) == 2 and np.shape(imls)[0] != n_im
-    ):
+    imls = np.asarray(imls)
+    if imls.ndim not in (1, 2) or (imls.ndim == 2 and imls.shape[0] != n_im):
         raise ValueError(
-            f"imls must be (IML,) or (IM, IML) with {n_im} IMs, got {np.shape(imls)}."
+            f"imls must be (IML,) or (IM, IML) with {n_im} IMs, got {imls.shape}."
         )
-    if not (np.isfinite(imls).all() and (np.asarray(imls) > 0).all()):
+    if not (np.isfinite(imls).all() and (imls > 0).all()):
         raise ValueError("imls must be finite and positive.")
 
 

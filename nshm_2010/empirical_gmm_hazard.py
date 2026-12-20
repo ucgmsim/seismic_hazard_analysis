@@ -122,10 +122,7 @@ def main(
     fault_erf_df = common.read_fault_erf()
 
     rupture_dfs = {
-        # The ERF gives annual probabilities, convert them to annual rates.
-        "ds": common.get_ds_rupture_df(
-            ds_erf_df, common.read_ds_background(), site
-        ).assign(rate=-np.log1p(-ds_erf_df["annual_rec_prob"])),
+        "ds": common.get_ds_rupture_df(ds_erf_df, common.read_ds_background(), site),
         "fault": get_fault_rupture_df(fault_erf_df, site).assign(
             rate=1 / fault_erf_df["recur_int_median"]
         ),
@@ -142,14 +139,7 @@ def main(
             backarc=backarc,
         )
 
-    df = pd.DataFrame(
-        list(hazard.values()),
-        index=pd.MultiIndex.from_tuples(hazard, names=["rupture_set", "period"]),
-        columns=common.IMLS,
-    )
-    total_df = df.groupby(level="period").sum()
-    total_df.index = pd.MultiIndex.from_product([["total"], total_df.index])
-    pd.concat([df, total_df]).to_csv(output_ffp)
+    common.write_hazard_csv(hazard, output_ffp)
     output_ffp.with_suffix(".json").write_text(
         json.dumps(
             {

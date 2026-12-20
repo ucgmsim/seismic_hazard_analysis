@@ -151,8 +151,8 @@ def get_ds_rupture_df(
     Returns
     -------
     pd.DataFrame
-        The rupture parameters and site to source distances (km), with
-        OpenQuake column names, indexed by rupture name.
+        The rupture parameters, site to source distances (km) and annual
+        rates, with OpenQuake column names, indexed by rupture name.
     """
     # Rupture names are "{source_name}--{mw}_{tectonic_type}".
     source_df = background_df.loc[ds_erf_df.index.str.split("--").str[0]]
@@ -178,6 +178,8 @@ def get_ds_rupture_df(
             "rx": rjb / 1000,
             "ry0": rjb / 1000,
             "tectonic_type": source_df["tectonic_type"].to_numpy(),
+            # The ERF gives annual probabilities, convert them to annual rates.
+            "rate": -np.log1p(-ds_erf_df["annual_rec_prob"].to_numpy()),
         },
         index=ds_erf_df.index,
     )
@@ -249,3 +251,26 @@ def get_hazard(
             hazard[(f"{source_type}_{tect_type_str}", period)] = period_hazard
         print(f"Done {source_type} {tect_type_str}")
     return hazard
+
+
+def write_hazard_csv(
+    hazard: dict[tuple[str, float], np.ndarray], output_ffp: Path
+) -> None:
+    """Write the hazard curves, plus their "total" rupture set, to a CSV file.
+
+    Parameters
+    ----------
+    hazard : dict[tuple[str, float], np.ndarray]
+        The annual exceedance rates at the IMLs, keyed by (rupture set, period).
+    output_ffp : Path
+        The output CSV file. Rows are (rupture set, period), columns are the
+        IMLs (g). The "total" rupture set is the sum of all rupture sets.
+    """
+    df = pd.DataFrame(
+        list(hazard.values()),
+        index=pd.MultiIndex.from_tuples(hazard, names=["rupture_set", "period"]),
+        columns=IMLS,
+    )
+    total_df = df.groupby(level="period").sum()
+    total_df.index = pd.MultiIndex.from_product([["total"], total_df.index])
+    pd.concat([df, total_df]).to_csv(output_ffp)

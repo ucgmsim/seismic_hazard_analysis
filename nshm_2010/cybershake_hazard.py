@@ -57,8 +57,8 @@ def main(
     output_ffp : Path
         The output CSV file. Rows are (rupture set, period), columns are the
         IMLs (g), values are the annual exceedance rates. The "total" rupture
-        set is the sum of all fault and DS rupture sets. The run settings are saved next to
-        it, with a .json suffix.
+        set is the sum of all fault and DS rupture sets. The run settings are
+        saved next to it, with a .json suffix.
     site_id : str
         The IMDB site ID.
     imdb_ffp : Path
@@ -99,10 +99,9 @@ def main(
             hazard[(f"fault_{tect_type}", period)] = period_hazard
 
     site_loc = np.array([site["lat"], site["lon"], 0.0])
-    ds_erf_df = common.read_ds_erf()
     ds_rupture_df = common.get_ds_rupture_df(
-        ds_erf_df, common.read_ds_background(), site_loc
-    ).assign(rate=-np.log1p(-ds_erf_df["annual_rec_prob"]))
+        common.read_ds_erf(), common.read_ds_background(), site_loc
+    )
     # The IMDB has no backarc flag, so use the non-backarc default.
     hazard |= common.get_hazard(
         "ds",
@@ -113,14 +112,7 @@ def main(
         backarc=False,
     )
 
-    df = pd.DataFrame(
-        list(hazard.values()),
-        index=pd.MultiIndex.from_tuples(hazard, names=["rupture_set", "period"]),
-        columns=common.IMLS,
-    )
-    total_df = df.groupby(level="period").sum()
-    total_df.index = pd.MultiIndex.from_product([["total"], total_df.index])
-    pd.concat([df, total_df]).to_csv(output_ffp)
+    common.write_hazard_csv(hazard, output_ffp)
     output_ffp.with_suffix(".json").write_text(
         json.dumps(
             {
