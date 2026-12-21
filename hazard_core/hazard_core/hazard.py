@@ -1,15 +1,52 @@
-"""Calculate hazard curves for one rupture set."""
+"""Calculate per-rupture exceedance probabilities and hazard curves.
 
+A `RuptureSet` holds all ruptures. The core splits them into chunks. The
+exceedance probabilities are lazy dask arrays, chunked along the rupture axis,
+so they are computed one chunk at a time, and only for the parts that are used.
+"""
+
+import itertools
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Protocol, Self
 
+import dask
+import dask.array as da
 import numpy as np
 from scipy import special
 
 
+class Sliceable(Protocol):
+    """An object with one item per rupture, that a slice cuts along the rupture axis.
+
+    Examples are a list, an `np.ndarray` or a `pd.DataFrame`. For an object
+    with an ``iloc`` attribute (e.g. a `pd.DataFrame`), the core slices with
+    ``iloc``, so the slice is positional, whatever the index.
+    """
+
+    def __len__(self) -> int:
+        """Return the number of ruptures."""
+        ...
+
+    def __getitem__(self, key: slice, /) -> Self:
+        """Return the ruptures in the slice.
+
+        Parameters
+        ----------
+        key : slice
+            The slice along the rupture axis.
+
+        Returns
+        -------
+        Self
+            The ruptures in the slice, of the same type.
+        """
+        ...
+
+
 @dataclass(frozen=True)
-class RuptureSet[R]:
-    """A set of ruptures, with their annual rates and GM model inputs.
+class RuptureSet[R: Sliceable]:
+    """All ruptures, with their annual rates and GM model inputs.
 
     Attributes
     ----------
@@ -17,10 +54,10 @@ class RuptureSet[R]:
         Annual rate of each rupture on each source branch, with the shape
         (source branch, rupture).
     ruptures : R
-        The rupture data that `gm_pred_fn` needs, e.g. scalar source
-        parameters for an empirical GMM or the rupture geometry for a
-        surrogate model. The core does not read it, it only passes it to
-        `gm_pred_fn`.
+        The rupture data that `gm_pred_fn` needs, with one item per rupture,
+        e.g. scalar source parameters for an empirical GMM or the rupture
+        geometry for a surrogate model. The core only slices it into chunks
+        and passes the chunks to `gm_pred_fn`.
     """
 
     rates: np.ndarray
@@ -32,7 +69,8 @@ class RuptureSet[R]:
         Raises
         ------
         ValueError
-            If the rates are not (source branch, rupture), finite and >= 0.
+            If the rates are not (source branch, rupture), finite and >= 0, or
+            if the number of ruptures and rates differ.
         """
         if self.rates.ndim != 2:
             raise ValueError(
@@ -40,6 +78,11 @@ class RuptureSet[R]:
             )
         if not (np.isfinite(self.rates).all() and (self.rates >= 0).all()):
             raise ValueError("rates must be finite and non-negative.")
+        if len(self.ruptures) != self.rates.shape[1]:
+            raise ValueError(
+                f"ruptures has {len(self.ruptures)} items, rates has "
+                f"{self.rates.shape[1]} ruptures."
+            )
 
 
 def _check_imls(imls: np.ndarray, n_im: int) -> None:
@@ -53,13 +96,52 @@ def _check_imls(imls: np.ndarray, n_im: int) -> None:
         raise ValueError("imls must be finite and positive.")
 
 
-def compute_parametric_hazard[R](
+def _from_chunks[R: Sliceable](
+    chunk_fn: Callable[[R], np.ndarray],
+    ruptures: R,
+    block_shape: tuple[int, ...],
+    chunk_size: int | None,
+) -> da.Array:
+    """Join the lazy `chunk_fn` results of the rupture chunks along axis 0 (rupture).
+
+    `block_shape` is the shape of each result after the rupture axis. Dask
+    needs it to plan the computation, as it does not run `chunk_fn` before
+    compute. `chunk_fn` must check that its result has this shape. If
+    `chunk_size` is None, dask picks the chunk size from its `array.chunk-size`
+    config.
+    """
+    n_rup = len(ruptures)
+    (sizes, *_) = da.core.normalize_chunks(
+        (chunk_size or "auto", *block_shape),
+        shape=(n_rup, *block_shape),
+        dtype=np.float64,
+    )
+    starts = np.cumsum((0, *sizes))
+    return da.concatenate(
+        [
+            da.from_delayed(
+                # iloc (e.g. pandas) slices by position, whatever the index.
+                dask.delayed(chunk_fn)(getattr(ruptures, "iloc", ruptures)[a:b]),
+                shape=(b - a, *block_shape),
+                dtype=np.float64,
+            )
+            for a, b in itertools.pairwise(starts)
+        ],
+        axis=0,
+    )
+
+
+def compute_parametric_excd_prob[R: Sliceable](
     rupture_set: RuptureSet[R],
     gm_pred_fn: Callable[[R], tuple[np.ndarray, np.ndarray]],
     imls: np.ndarray,
+    *,
+    n_gmm_branches: int,
+    n_ims: int,
     truncation_level: float | None = None,
-) -> np.ndarray:
-    """Calculate the hazard curves of a rupture set with a parametric GMM.
+    chunk_size: int | None = None,
+) -> da.Array:
+    """Calculate P(IM > iml | rupture) of each rupture with a parametric GMM.
 
     The ln IM of each rupture has a normal distribution, optionally truncated
     on both sides.
@@ -67,134 +149,207 @@ def compute_parametric_hazard[R](
     Parameters
     ----------
     rupture_set : RuptureSet[R]
-        The ruptures and their annual rates.
+        All ruptures. The core splits them into dask chunks.
     gm_pred_fn : Callable[[R], tuple[np.ndarray, np.ndarray]]
-        Takes ``rupture_set.ruptures`` and returns the ln IM mean and the total
-        standard deviation, each with the shape (GMM branch, rupture, IM). Bind
-        the site parameters (e.g. location, Vs30) into it with a closure or
-        `functools.partial`.
+        Takes one chunk of the ``ruptures`` and returns the ln IM mean and the
+        total standard deviation, each with the shape (GMM branch, rupture,
+        IM). Bind the site parameters (e.g. location, Vs30) into it with a
+        closure or `functools.partial`. It runs in dask threads, so it must be
+        thread-safe.
     imls : np.ndarray
         Intensity measure levels, with the shape (IML,) for the same levels for
         all IMs, or (IM, IML) for different levels per IM.
+    n_gmm_branches : int
+        The number of GMM branches that `gm_pred_fn` returns.
+    n_ims : int
+        The number of IMs that `gm_pred_fn` returns.
     truncation_level : float, optional
         Truncate the ln IM distribution at this many standard deviations on
         both sides, and renormalise it. If None (the default), the
         distribution is not truncated.
+    chunk_size : int, optional
+        The number of ruptures per chunk. If None (the default), dask picks
+        it from its ``array.chunk-size`` config.
 
     Returns
     -------
-    np.ndarray
-        Annual exceedance rates, with the shape (source branch, GMM branch, IM,
-        IML).
+    da.Array
+        The exceedance probabilities, with the shape (rupture, GMM branch, IM,
+        IML), chunked along the rupture axis.
 
     Raises
     ------
     ValueError
-        If the rates, the `gm_pred_fn` outputs or the IMLs have the wrong shape,
-        or invalid values (e.g. NaN, negative rates, std <= 0, IML <= 0,
-        truncation_level <= 0).
+        If the IMLs or truncation_level are invalid (raised here), or if the
+        `gm_pred_fn` outputs have the wrong shape or invalid values, e.g. NaN or
+        std <= 0 (raised on compute).
     """
-    # Get the GM predictions
-    ln_mean, std = gm_pred_fn(rupture_set.ruptures)
-
-    # Checks
-    if ln_mean.ndim != 3 or ln_mean.shape != std.shape:
-        raise ValueError(
-            "gm_pred_fn must return ln_mean and std with the same shape (GMM "
-            f"branch, rupture, IM), got {ln_mean.shape} and {std.shape}."
-        )
-    if ln_mean.shape[1] != rupture_set.rates.shape[1]:
-        raise ValueError(
-            f"gm_pred_fn returned {ln_mean.shape[1]} ruptures, the rates have "
-            f"{rupture_set.rates.shape[1]}."
-        )
-    if not (np.isfinite(ln_mean).all() and np.isfinite(std).all()):
-        raise ValueError("gm_pred_fn returned non-finite ln_mean or std.")
-    if not (std > 0).all():
-        raise ValueError("gm_pred_fn returned std <= 0.")
-    _check_imls(imls, ln_mean.shape[2])
+    _check_imls(imls, n_ims)
     if truncation_level is not None and not truncation_level > 0:
         raise ValueError(f"truncation_level must be > 0, got {truncation_level}.")
 
-    # Compute the hazard
-    # (IM, IML), the (IML,) case is broadcast to all IMs.
-    ln_imls = np.broadcast_to(np.log(imls), (ln_mean.shape[2], np.shape(imls)[-1]))
-    hazard = []
-    for branch_ln_mean, branch_std in zip(ln_mean, std, strict=True):
+    def _chunk_excd_prob(ruptures: R) -> np.ndarray:
+        """Return the exceedance probabilities of one rupture chunk."""
+        ln_mean, std = gm_pred_fn(ruptures)
+        shape = (n_gmm_branches, len(ruptures), n_ims)
+        if ln_mean.shape != shape or std.shape != shape:
+            raise ValueError(
+                "gm_pred_fn must return ln_mean and std with the shape (GMM "
+                f"branch, rupture, IM) = {shape}, got {ln_mean.shape} and "
+                f"{std.shape}."
+            )
+        if not (np.isfinite(ln_mean).all() and np.isfinite(std).all()):
+            raise ValueError("gm_pred_fn returned non-finite ln_mean or std.")
+        if not (std > 0).all():
+            raise ValueError("gm_pred_fn returned std <= 0.")
+
+        # (IM, IML), the (IML,) case is broadcast to all IMs.
+        ln_imls = np.broadcast_to(np.log(imls), (n_ims, np.shape(imls)[-1]))
         # P(ln IM > ln iml) = Phi((ln_mean - ln_iml) / std). ndtr is the same as
         # stats.norm.sf, but faster, as it skips the rv_continuous overhead.
-        # Shape (rupture, IM, IML).
+        # Shape (rupture, GMM branch, IM, IML).
         excd_prob = special.ndtr(
-            (branch_ln_mean[:, :, None] - ln_imls[None]) / branch_std[:, :, None]
+            (np.moveaxis(ln_mean, 1, 0)[..., None] - ln_imls)
+            / np.moveaxis(std, 1, 0)[..., None]
         )
         if truncation_level is not None:
             # Truncated at +-n std: P = (Phi(x) - Phi(-n)) / (1 - 2 Phi(-n)),
             # clipped to [0, 1] outside the truncation limits.
             phi_neg_n = special.ndtr(-truncation_level)
             excd_prob = np.clip((excd_prob - phi_neg_n) / (1 - 2 * phi_neg_n), 0.0, 1.0)
-        hazard.append(np.tensordot(rupture_set.rates, excd_prob, axes=1))
-    return np.stack(hazard, axis=1)
+        return excd_prob
+
+    return _from_chunks(
+        _chunk_excd_prob,
+        rupture_set.ruptures,
+        (n_gmm_branches, n_ims, np.shape(imls)[-1]),
+        chunk_size,
+    )
 
 
-def compute_nonparametric_hazard[R](
+def compute_nonparametric_excd_prob[R: Sliceable](
     rupture_set: RuptureSet[R],
     gm_pred_fn: Callable[[R], tuple[np.ndarray, np.ndarray]],
     imls: np.ndarray,
-) -> np.ndarray:
-    """Calculate the hazard curves of a rupture set from IM samples.
+    *,
+    n_ims: int,
+    chunk_size: int | None = None,
+) -> da.Array:
+    """Calculate P(IM > iml | rupture) of each rupture from IM samples.
 
     Each rupture has a set of IM samples (e.g. simulation realisations), with
     equal weight. P(IM > iml | rupture) is the fraction of its samples that
-    exceed iml. A rupture without samples does not contribute.
+    exceed iml. A rupture without samples has P = 0.
 
     Parameters
     ----------
     rupture_set : RuptureSet[R]
-        The ruptures and their annual rates.
+        All ruptures, with one item per rupture. The core splits them into
+        dask chunks. A rupture can hold its samples, e.g. one DataFrame per
+        rupture in a list.
     gm_pred_fn : Callable[[R], tuple[np.ndarray, np.ndarray]]
-        Takes ``rupture_set.ruptures`` and returns the IM values (linear units),
-        with the shape (sample, IM), and the rupture index of each sample, with
-        the shape (sample,). The number of samples can be different for each
-        rupture.
+        Takes one chunk of the ``ruptures`` and returns the IM values (linear
+        units), with the shape (sample, IM), and the index of the rupture in
+        the chunk of each sample, with the shape (sample,). The number of
+        samples can be different for each rupture. It runs in dask threads,
+        so it must be thread-safe.
     imls : np.ndarray
         Intensity measure levels, with the shape (IML,) for the same levels for
         all IMs, or (IM, IML) for different levels per IM.
+    n_ims : int
+        The number of IMs that `gm_pred_fn` returns.
+    chunk_size : int, optional
+        The number of ruptures per chunk. If None (the default), dask picks
+        it from its ``array.chunk-size`` config.
 
     Returns
     -------
-    np.ndarray
-        Annual exceedance rates, with the shape (source branch, IM, IML).
+    da.Array
+        The exceedance probabilities, with the shape (rupture, IM, IML),
+        chunked along the rupture axis.
 
     Raises
     ------
     ValueError
-        If the rates, the `gm_pred_fn` outputs or the IMLs have the wrong shape,
-        or invalid values (e.g. NaN, negative rates or IMs, rupture index out of
-        range, IML <= 0).
+        If the IMLs are invalid (raised here), or if the `gm_pred_fn` outputs
+        have the wrong shape or invalid values, e.g. NaN, negative IMs or a
+        rupture index out of range (raised on compute).
     """
-    ims, rupture_idx = gm_pred_fn(rupture_set.ruptures)
-    if ims.ndim != 2 or rupture_idx.shape != (ims.shape[0],):
-        raise ValueError(
-            "gm_pred_fn must return ims (sample, IM) and rupture_idx (sample,), "
-            f"got {ims.shape} and {rupture_idx.shape}."
-        )
-    if not np.issubdtype(rupture_idx.dtype, np.integer) or not (
-        (rupture_idx >= 0).all() and (rupture_idx < rupture_set.rates.shape[1]).all()
-    ):
-        raise ValueError(
-            "rupture_idx must be integers in [0, "
-            f"{rupture_set.rates.shape[1]}), the ruptures."
-        )
-    if not (np.isfinite(ims).all() and (ims >= 0).all()):
-        raise ValueError("gm_pred_fn returned non-finite or negative ims.")
-    _check_imls(imls, ims.shape[1])
+    _check_imls(imls, n_ims)
 
-    # Each sample carries rate / n_samples of its rupture.
-    # Shape (source branch, sample).
-    n_samples = np.bincount(rupture_idx, minlength=rupture_set.rates.shape[1])
-    sample_rates = rupture_set.rates[:, rupture_idx] / n_samples[rupture_idx]
-    # (IM, IML), the (IML,) case is broadcast to all IMs.
-    imls = np.broadcast_to(imls, (ims.shape[1], np.shape(imls)[-1]))
-    # Shape (sample, IM, IML).
-    exceeds = ims[:, :, None] > imls[None]
-    return np.tensordot(sample_rates, exceeds, axes=1)
+    def _chunk_excd_prob(ruptures: R) -> np.ndarray:
+        """Return the exceedance probabilities of one rupture chunk."""
+        ims, rupture_idx = gm_pred_fn(ruptures)
+        n_rup = len(ruptures)
+        if (
+            ims.ndim != 2
+            or ims.shape[1] != n_ims
+            or rupture_idx.shape != (ims.shape[0],)
+        ):
+            raise ValueError(
+                f"gm_pred_fn must return ims (sample, IM = {n_ims}) and "
+                f"rupture_idx (sample,), got {ims.shape} and {rupture_idx.shape}."
+            )
+        if not np.issubdtype(rupture_idx.dtype, np.integer) or not (
+            (rupture_idx >= 0).all() and (rupture_idx < n_rup).all()
+        ):
+            raise ValueError(
+                f"rupture_idx must be integers in [0, {n_rup}), the ruptures."
+            )
+        if not (np.isfinite(ims).all() and (ims >= 0).all()):
+            raise ValueError("gm_pred_fn returned non-finite or negative ims.")
+
+        # (IM, IML), the (IML,) case is broadcast to all IMs.
+        chunk_imls = np.broadcast_to(imls, (n_ims, np.shape(imls)[-1]))
+        # Number of exceeding samples per rupture, shape (rupture, IM, IML).
+        n_exceed = np.zeros((n_rup, *chunk_imls.shape))
+        np.add.at(n_exceed, rupture_idx, ims[:, :, None] > chunk_imls[None])
+        n_samples = np.bincount(rupture_idx, minlength=n_rup)
+        return n_exceed / np.maximum(n_samples, 1)[:, None, None]
+
+    return _from_chunks(
+        _chunk_excd_prob,
+        rupture_set.ruptures,
+        (n_ims, np.shape(imls)[-1]),
+        chunk_size,
+    )
+
+
+def aggregate_hazard[R: Sliceable](
+    rupture_set: RuptureSet[R], excd_prob: da.Array
+) -> da.Array:
+    """Sum rate x P(IM > iml | rupture) over the ruptures, to get the hazard.
+
+    Parameters
+    ----------
+    rupture_set : RuptureSet[R]
+        The ruptures that `excd_prob` was computed for.
+    excd_prob : da.Array
+        The exceedance probabilities, from `compute_parametric_excd_prob` or
+        `compute_nonparametric_excd_prob`, with the rupture axis first.
+
+    Returns
+    -------
+    da.Array
+        Annual exceedance rates, with the shape (source branch, *the
+        `excd_prob` shape without the rupture axis*), e.g. (source branch, GMM
+        branch, IM, IML) for a parametric GMM.
+
+    Raises
+    ------
+    ValueError
+        If the number of ruptures of the rupture set and `excd_prob` differ.
+    """
+    if rupture_set.rates.shape[1] != excd_prob.shape[0]:
+        raise ValueError(
+            f"The rupture set has {rupture_set.rates.shape[1]} ruptures, "
+            f"excd_prob has {excd_prob.shape[0]}."
+        )
+    return da.tensordot(
+        da.from_array(
+            rupture_set.rates,
+            chunks=((rupture_set.rates.shape[0],), excd_prob.chunks[0]),
+        ),
+        excd_prob,
+        axes=(1, 0),
+    )

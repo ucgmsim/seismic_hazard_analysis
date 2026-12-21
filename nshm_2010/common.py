@@ -1,9 +1,9 @@
 """Read the NZ NSHM 2010 source model files and compute the empirical GMM hazard."""
 
 import re
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import dask
 import gm_models as gmm
 import hazard_core as hc
 import numpy as np
@@ -18,8 +18,6 @@ PERIODS = [0.01, 0.1, 0.2, 0.5, 1.0, 2.0, 3.0, 5.0, 10.0]
 IMLS = np.geomspace(1e-4, 5.0, 100)  # g
 # Ruptures further than this from the site (km) are ignored.
 MAX_RRUP = 500.0
-# Ruptures per thread task. The GMMs release the GIL, so the chunks run in parallel.
-CHUNK_SIZE = 5000
 
 
 def read_ds_erf(ffp: Path = DS_ERF_FFP) -> pd.DataFrame:
@@ -217,7 +215,7 @@ def get_hazard(
         The annual exceedance rates at the IMLs, keyed by
         (rupture set, period).
     """
-    hazard = {}
+    tect_hazards = {}
     rupture_df = rupture_df.loc[rupture_df["rrup"] <= MAX_RRUP].assign(
         vs30=vs30,
         vs30measured=True,
@@ -237,20 +235,24 @@ def get_hazard(
                 gm_ds["std_total"].values[None],
             )
 
-        def chunk_hazard(chunk_df: pd.DataFrame) -> np.ndarray:
-            rupture_set = hc.RuptureSet(chunk_df["rate"].to_numpy()[None, :], chunk_df)
-            return hc.compute_parametric_hazard(rupture_set, gm_pred_fn, IMLS)
+        rupture_set = hc.RuptureSet(
+            tect_rupture_df["rate"].to_numpy()[None, :], tect_rupture_df
+        )
+        excd_prob = hc.compute_parametric_excd_prob(
+            rupture_set, gm_pred_fn, IMLS, n_gmm_branches=1, n_ims=len(PERIODS)
+        )
+        # One source branch and one GMM branch, so shape (IM, IML).
+        tect_hazards[f"{source_type}_{tect_type_str}"] = hc.aggregate_hazard(
+            rupture_set, excd_prob
+        )[0, 0]
 
-        chunk_dfs = [
-            tect_rupture_df.iloc[i : i + CHUNK_SIZE]
-            for i in range(0, len(tect_rupture_df), CHUNK_SIZE)
-        ]
-        with ThreadPoolExecutor() as executor:
-            tect_hazard = sum(executor.map(chunk_hazard, chunk_dfs))
-        for period, period_hazard in zip(PERIODS, tect_hazard[0, 0], strict=True):
-            hazard[(f"{source_type}_{tect_type_str}", period)] = period_hazard
-        print(f"Done {source_type} {tect_type_str}")
-    return hazard
+    # Compute all tectonic types together, so that their chunks run in parallel.
+    (tect_hazards,) = dask.compute(tect_hazards)
+    return {
+        (rupture_set_name, period): period_hazard
+        for rupture_set_name, tect_hazard in tect_hazards.items()
+        for period, period_hazard in zip(PERIODS, tect_hazard, strict=True)
+    }
 
 
 def write_hazard_csv(

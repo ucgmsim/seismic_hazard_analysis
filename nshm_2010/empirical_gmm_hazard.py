@@ -1,6 +1,7 @@
 # /// script
 # requires-python = ">=3.13"
 # dependencies = [
+#     "dask",
 #     "hazard-core",
 #     "numpy",
 #     "pandas",

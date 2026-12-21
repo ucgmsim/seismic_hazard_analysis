@@ -12,13 +12,14 @@ license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dynamic = ["version"]
 dependencies = [
+    "dask>=2026.11.0",
     "numpy>=2.5.5",
     "scipy>=1.18.1",
 ]
 
 [dependency-groups]
 dev = ["ruff", "deptry", "ty", "import-linter"]
-test = ["pytest", "pytest-cov"]
+test = ["pandas", "pytest", "pytest-cov"]
 
 [tool.setuptools_scm]
 root = "../.."

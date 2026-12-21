@@ -1,6 +1,7 @@
 # /// script
 # requires-python = ">=3.13"
 # dependencies = [
+#     "dask",
 #     "duckdb<1.6",  # ibis 12 calls fetch_arrow_table, removed in duckdb 1.6.
 #     "hazard-core",
 #     "numpy",
@@ -73,26 +74,30 @@ def main(
     print(f"Ignored {len(missing)} faults without simulations: {list(missing)}")
     print(f"{psa_df['event_id'].nunique()} simulated faults at {site_id}")
 
+    realisations = dict(iter(psa_df.groupby("event_id")))
     hazard = {}
     # As in the empirical GMM hazard, volcanic faults are in the active shallow set.
     tect_types = fault_erf_df["tectonic_type"].replace({"VOLCANIC": "ACTIVE_SHALLOW"})
     for tect_type, tect_erf_df in fault_erf_df.groupby(tect_types):
 
         def gm_pred_fn(
-            df: pd.DataFrame, fault_names: pd.Index = tect_erf_df.index
+            chunk: list[pd.DataFrame],
         ) -> tuple[np.ndarray, np.ndarray]:
             return (
-                df[[str(p) for p in common.PERIODS]].to_numpy(),
-                fault_names.get_indexer(df["event_id"]),
+                pd.concat(chunk)[[str(p) for p in common.PERIODS]].to_numpy(),
+                np.repeat(np.arange(len(chunk)), [len(df) for df in chunk]),
             )
 
+        # One item per fault, in the order of the ERF. Faults without realisations
+        # get an empty DataFrame, so they have P = 0.
         rupture_set = hc.RuptureSet(
             (1 / tect_erf_df["recur_int_median"]).to_numpy()[None, :],
-            psa_df.loc[psa_df["event_id"].isin(tect_erf_df.index)],
+            [realisations.get(name, psa_df.iloc[:0]) for name in tect_erf_df.index],
         )
-        tect_hazard = hc.compute_nonparametric_hazard(
-            rupture_set, gm_pred_fn, common.IMLS
+        excd_prob = hc.compute_nonparametric_excd_prob(
+            rupture_set, gm_pred_fn, common.IMLS, n_ims=len(common.PERIODS)
         )
+        tect_hazard = hc.aggregate_hazard(rupture_set, excd_prob).compute()
         for period, period_hazard in zip(common.PERIODS, tect_hazard[0], strict=True):
             hazard[(f"fault_{tect_type}", period)] = period_hazard
 
