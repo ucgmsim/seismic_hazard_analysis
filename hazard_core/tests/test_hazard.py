@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Self
 
+import dask.array as da
 import numpy as np
 import pandas as pd
 import pytest
@@ -257,3 +258,27 @@ def test_dataframe_is_chunked_by_position(index: list[float]) -> None:
 def test_rupture_count_must_match_rates() -> None:
     with pytest.raises(ValueError, match="ruptures has"):
         hc.RuptureSet(np.ones((1, 3)), [0, 1])
+
+
+def test_output_is_lazy() -> None:
+    rupture_set, _, _ = _random_inputs(np.random.default_rng(0))
+    calls = []
+
+    def _counting(r: GmmOutputs) -> tuple[np.ndarray, np.ndarray]:
+        calls.append(len(r))
+        return _identity(r)
+
+    excd_prob = hc.compute_parametric_excd_prob(
+        rupture_set,
+        _counting,
+        np.geomspace(0.1, 3.0, N_IML),
+        n_gmm_branches=N_GMM,
+        n_ims=N_IM,
+        chunk_size=2,
+    )
+    hazard = hc.aggregate_hazard(rupture_set, excd_prob)
+    assert isinstance(excd_prob, da.Array)
+    assert isinstance(hazard, da.Array)
+    assert not calls
+    hazard.compute()
+    assert sorted(calls) == [1, 2, 2]

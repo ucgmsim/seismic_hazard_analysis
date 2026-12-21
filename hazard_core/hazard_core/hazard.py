@@ -15,6 +15,14 @@ import dask.array as da
 import numpy as np
 from scipy import special
 
+type FloatArray1D = np.ndarray[tuple[int], np.dtype[np.float64]]
+type FloatArray2D = np.ndarray[tuple[int, int], np.dtype[np.float64]]
+type FloatArray3D = np.ndarray[tuple[int, int, int], np.dtype[np.float64]]
+type FloatArray4D = np.ndarray[tuple[int, int, int, int], np.dtype[np.float64]]
+type FloatArrayND = np.ndarray[tuple[int, ...], np.dtype[np.float64]]
+type IntArray1D = np.ndarray[tuple[int], np.dtype[np.integer]]
+type IMLs = FloatArray1D | FloatArray2D  # (IML,) or (IM, IML)
+
 
 class Sliceable(Protocol):
     """An object with one item per rupture, that a slice cuts along the rupture axis.
@@ -60,7 +68,7 @@ class RuptureSet[R: Sliceable]:
         and passes the chunks to `gm_pred_fn`.
     """
 
-    rates: np.ndarray[tuple[int, int]]
+    rates: FloatArray2D
     ruptures: R
 
     def __post_init__(self) -> None:
@@ -85,7 +93,7 @@ class RuptureSet[R: Sliceable]:
             )
 
 
-def _check_imls(imls: np.ndarray[tuple[int] | tuple[int, int]], n_im: int) -> None:
+def _check_imls(imls: IMLs, n_im: int) -> None:
     """Raise a ValueError if the IMLs are not (IML,) or (IM, IML) and > 0."""
     imls = np.asarray(imls)
     if imls.ndim not in (1, 2) or (imls.ndim == 2 and imls.shape[0] != n_im):
@@ -97,7 +105,7 @@ def _check_imls(imls: np.ndarray[tuple[int] | tuple[int, int]], n_im: int) -> No
 
 
 def _from_chunks[R: Sliceable](
-    chunk_fn: Callable[[R], np.ndarray[tuple[int, ...]]],
+    chunk_fn: Callable[[R], FloatArrayND],
     ruptures: R,
     block_shape: tuple[int, ...],
     chunk_size: int | None,
@@ -133,10 +141,8 @@ def _from_chunks[R: Sliceable](
 
 def compute_parametric_excd_prob[R: Sliceable](
     rupture_set: RuptureSet[R],
-    gm_pred_fn: Callable[
-        [R], tuple[np.ndarray[tuple[int, int, int]], np.ndarray[tuple[int, int, int]]]
-    ],
-    imls: np.ndarray[tuple[int] | tuple[int, int]],
+    gm_pred_fn: Callable[[R], tuple[FloatArray3D, FloatArray3D]],
+    imls: IMLs,
     *,
     n_gmm_branches: int,
     n_ims: int,
@@ -190,7 +196,7 @@ def compute_parametric_excd_prob[R: Sliceable](
     if truncation_level is not None and not truncation_level > 0:
         raise ValueError(f"truncation_level must be > 0, got {truncation_level}.")
 
-    def _chunk_excd_prob(ruptures: R) -> np.ndarray[tuple[int, int, int, int]]:
+    def _chunk_excd_prob(ruptures: R) -> FloatArray4D:
         """Return the exceedance probabilities of one rupture chunk."""
         ln_mean, std = gm_pred_fn(ruptures)
         shape = (n_gmm_branches, len(ruptures), n_ims)
@@ -231,10 +237,8 @@ def compute_parametric_excd_prob[R: Sliceable](
 
 def compute_nonparametric_excd_prob[R: Sliceable](
     rupture_set: RuptureSet[R],
-    gm_pred_fn: Callable[
-        [R], tuple[np.ndarray[tuple[int, int]], np.ndarray[tuple[int]]]
-    ],
-    imls: np.ndarray[tuple[int] | tuple[int, int]],
+    gm_pred_fn: Callable[[R], tuple[FloatArray2D, IntArray1D]],
+    imls: IMLs,
     *,
     n_ims: int,
     chunk_size: int | None = None,
@@ -281,7 +285,7 @@ def compute_nonparametric_excd_prob[R: Sliceable](
     """
     _check_imls(imls, n_ims)
 
-    def _chunk_excd_prob(ruptures: R) -> np.ndarray[tuple[int, int, int]]:
+    def _chunk_excd_prob(ruptures: R) -> FloatArray3D:
         """Return the exceedance probabilities of one rupture chunk."""
         ims, rupture_idx = gm_pred_fn(ruptures)
         n_rup = len(ruptures)

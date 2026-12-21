@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 
+import dask.array as da
 import numpy as np
 import pandas as pd
 import pytest
@@ -148,3 +149,23 @@ def test_list_of_dataframes_with_empty_rupture() -> None:
         _hazard(hc.RuptureSet(rates, samples), imls),
         rtol=1e-12,
     )
+
+
+def test_output_is_lazy() -> None:
+    rates, samples, imls = _random_samples(np.random.default_rng(1))
+    rupture_set = hc.RuptureSet(rates, samples)
+    calls = []
+
+    def _counting(chunk: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+        calls.append(len(chunk))
+        return _from_samples(chunk)
+
+    excd_prob = hc.compute_nonparametric_excd_prob(
+        rupture_set, _counting, imls, n_ims=N_IM, chunk_size=3
+    )
+    hazard = hc.aggregate_hazard(rupture_set, excd_prob)
+    assert isinstance(excd_prob, da.Array)
+    assert isinstance(hazard, da.Array)
+    assert not calls
+    hazard.compute()
+    assert sorted(calls) == [1, 3]
