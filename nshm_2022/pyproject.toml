@@ -1,0 +1,106 @@
+[build-system]
+requires = ["setuptools>=77", "setuptools-scm>=9"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nshm-2022"
+authors = [{ name = "ucgmsim" }]
+description = "NZ NSHM 2022 support for probabilistic seismic hazard analysis (PSHA)"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dynamic = ["version"]
+dependencies = [
+    "hazard-core",
+    "numpy",
+    "nshmdb",
+    "pandas",
+    "source-modelling",
+    "typer",
+    "ucgmsim-gmm",
+    "xarray",
+]
+
+[dependency-groups]
+dev = ["ruff", "deptry", "ty"]
+test = ["pytest", "pytest-cov"]
+
+[tool.uv.sources]
+hazard-core = { path = "../hazard_core", editable = true }
+
+[tool.setuptools_scm]
+root = "../.."
+fallback_version = "0.0.0"
+
+# Each package is released from its own tags, e.g. nshm_2022-v2027.1.1.
+[tool.setuptools_scm.scm.git]
+describe_command = "git describe --dirty --tags --long --match nshm_2022-v*"
+
+[tool.setuptools.packages.find]
+include = ["nshm_2022*"]
+
+[tool.setuptools.package-data]
+nshm_2022 = ["py.typed"]
+
+[tool.ruff.lint]
+extend-select = [
+  "I",
+  "W605",
+  "N",
+  "D101",
+  "D102",
+  "D103",
+  "D105",
+  "D107",
+  "UP032",
+  "UP035",
+  "ANN001",
+  "ANN201",
+  "ANN202",
+  "BLE001",
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.ruff.lint.isort]
+known-first-party = ["nshm_2022"]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["D104"]
+"tests/**.py" = ["D"]
+
+[tool.npdlint]
+include = ["nshm_2022"]
+select = [
+  "GL05",
+  "GL08",
+  "GL10",
+  "PR01",
+  "PR02",
+  "PR03",
+  "PR04",
+  "PR05",
+  "PR06",
+  "PR07",
+  "RT01",
+  "RT02",
+  "RT03",
+  "RT04",
+  "YD01",
+  "NQ",
+]
+property-form = "type-line"
+
+[[tool.npdlint.scope]]
+match = { private = true }
+skip = true
+
+# ty does not follow the editable finder of hazard-core.
+[tool.ty.environment]
+extra-paths = ["../hazard_core"]
+
+[tool.deptry]
+optional_dependencies_dev_groups = ["test"]
+

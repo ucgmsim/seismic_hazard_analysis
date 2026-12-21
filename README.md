@@ -1,6 +1,7 @@
 # seismic_hazard_analysis
 
 - `hazard_core`: a general PSHA core (a uv project). It calculates hazard curves for one rupture set at a time and has no model knowledge. See `hazard_core/README.md`.
+- `nshm_2022`: NSHM 2022 support (a uv project). It computes the NSHM 2022 crustal fault hazard at one site (step 1). See `nshm_2022/README.md`.
 - `nshm_2010`: examples that compute the NZ NSHM 2010 hazard at one site. They are uv standalone scripts, not a package.
   - `empirical_gmm_hazard.py`: fault and DS hazard with the NSHM 2022 empirical GMM logic tree.
   - `cybershake_hazard.py`: fault hazard from the CyberShake NZ simulations in an IMDB, plus DS hazard from the empirical GMMs. It ignores faults without simulations, and faults whose simulation domain does not include the site.

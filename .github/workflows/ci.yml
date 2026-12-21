@@ -15,6 +15,13 @@ jobs:
       package-dir: hazard_core
       uv-extra-args: "--all-groups"
 
+  ci-nshm-2022:
+    uses: ucgmsim/meta-ci-action/.github/workflows/ci.yml@v2
+    with:
+      working-directory: nshm_2022
+      package-dir: nshm_2022
+      uv-extra-args: "--all-groups"
+
   import-linter:
     runs-on: ubuntu-latest
     defaults:

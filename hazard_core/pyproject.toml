@@ -45,7 +45,7 @@ include_external_packages = true
 name = "hazard_core does not import model packages"
 type = "forbidden"
 source_modules = ["hazard_core"]
-forbidden_modules = []
+forbidden_modules = ["nshm_2022"]
 
 [tool.ruff.lint]
 extend-select = [
