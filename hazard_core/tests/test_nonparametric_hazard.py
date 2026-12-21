@@ -28,13 +28,11 @@ def _from_samples(
 
 
 def _hazard(
-    rupture_set: hc.RuptureSet[list[np.ndarray]],
+    rupture_set: hc.RuptureSet[list],
     imls: np.ndarray,
     n_ims: int = N_IM,
     chunk_size: int | None = None,
-    gm_pred_fn: Callable[
-        [list[np.ndarray]], tuple[np.ndarray, np.ndarray]
-    ] = _from_samples,
+    gm_pred_fn: Callable[[list], tuple[np.ndarray, np.ndarray]] = _from_samples,
 ) -> np.ndarray:
     excd_prob = hc.compute_nonparametric_excd_prob(
         rupture_set, gm_pred_fn, imls, n_ims=n_ims, chunk_size=chunk_size
