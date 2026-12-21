@@ -60,7 +60,7 @@ class RuptureSet[R: Sliceable]:
         and passes the chunks to `gm_pred_fn`.
     """
 
-    rates: np.ndarray
+    rates: np.ndarray[tuple[int, int]]
     ruptures: R
 
     def __post_init__(self) -> None:
@@ -85,7 +85,7 @@ class RuptureSet[R: Sliceable]:
             )
 
 
-def _check_imls(imls: np.ndarray, n_im: int) -> None:
+def _check_imls(imls: np.ndarray[tuple[int] | tuple[int, int]], n_im: int) -> None:
     """Raise a ValueError if the IMLs are not (IML,) or (IM, IML) and > 0."""
     imls = np.asarray(imls)
     if imls.ndim not in (1, 2) or (imls.ndim == 2 and imls.shape[0] != n_im):
@@ -97,7 +97,7 @@ def _check_imls(imls: np.ndarray, n_im: int) -> None:
 
 
 def _from_chunks[R: Sliceable](
-    chunk_fn: Callable[[R], np.ndarray],
+    chunk_fn: Callable[[R], np.ndarray[tuple[int, ...]]],
     ruptures: R,
     block_shape: tuple[int, ...],
     chunk_size: int | None,
@@ -133,8 +133,10 @@ def _from_chunks[R: Sliceable](
 
 def compute_parametric_excd_prob[R: Sliceable](
     rupture_set: RuptureSet[R],
-    gm_pred_fn: Callable[[R], tuple[np.ndarray, np.ndarray]],
-    imls: np.ndarray,
+    gm_pred_fn: Callable[
+        [R], tuple[np.ndarray[tuple[int, int, int]], np.ndarray[tuple[int, int, int]]]
+    ],
+    imls: np.ndarray[tuple[int] | tuple[int, int]],
     *,
     n_gmm_branches: int,
     n_ims: int,
@@ -188,7 +190,7 @@ def compute_parametric_excd_prob[R: Sliceable](
     if truncation_level is not None and not truncation_level > 0:
         raise ValueError(f"truncation_level must be > 0, got {truncation_level}.")
 
-    def _chunk_excd_prob(ruptures: R) -> np.ndarray:
+    def _chunk_excd_prob(ruptures: R) -> np.ndarray[tuple[int, int, int, int]]:
         """Return the exceedance probabilities of one rupture chunk."""
         ln_mean, std = gm_pred_fn(ruptures)
         shape = (n_gmm_branches, len(ruptures), n_ims)
@@ -229,8 +231,10 @@ def compute_parametric_excd_prob[R: Sliceable](
 
 def compute_nonparametric_excd_prob[R: Sliceable](
     rupture_set: RuptureSet[R],
-    gm_pred_fn: Callable[[R], tuple[np.ndarray, np.ndarray]],
-    imls: np.ndarray,
+    gm_pred_fn: Callable[
+        [R], tuple[np.ndarray[tuple[int, int]], np.ndarray[tuple[int]]]
+    ],
+    imls: np.ndarray[tuple[int] | tuple[int, int]],
     *,
     n_ims: int,
     chunk_size: int | None = None,
@@ -277,7 +281,7 @@ def compute_nonparametric_excd_prob[R: Sliceable](
     """
     _check_imls(imls, n_ims)
 
-    def _chunk_excd_prob(ruptures: R) -> np.ndarray:
+    def _chunk_excd_prob(ruptures: R) -> np.ndarray[tuple[int, int, int]]:
         """Return the exceedance probabilities of one rupture chunk."""
         ims, rupture_idx = gm_pred_fn(ruptures)
         n_rup = len(ruptures)
