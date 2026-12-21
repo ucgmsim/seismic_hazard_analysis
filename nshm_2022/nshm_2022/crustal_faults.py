@@ -82,50 +82,72 @@ def read_crustal_faults(
             db.connection,
         )
         rows = []
-        for rupture_id in rupture_ids:
-            rupture = db.rupture(int(rupture_id))
-            faults: list[sources.Fault | sources.Plane] = list(rupture.faults.values())
-            # Area weighted means over the sections, as in OpenQuake MultiSurface.
-            dip, ztor, zbot = np.array(
-                [(s.dip, s.upper_depth, s.lower_depth) for s in rupture.sections]
-            ).T
-            areas = [sum(p.area for p in s.planes) for s in rupture.sections]
-            width = (zbot - ztor) / np.sin(np.radians(dip))
-            rows.append(
-                {
-                    "mag": rupture.magnitude,
-                    "rake": rupture.rake,
-                    "dip": np.average(dip, weights=areas),
-                    "ztor": np.average(ztor, weights=areas),
-                    "zbot": np.average(zbot, weights=areas),
-                    "width": np.average(width, weights=areas),
-                    "hypo_depth": (ztor.min() + zbot.max()) / 2,
-                    "rrup": min(f.rrup_distance(site) for f in faults) / 1000,
-                    "rjb": min(f.rjb_distance(site) for f in faults) / 1000,
-                    # ponytail: GC2 Rx of all faults, not of the nearest fault.
-                    "rx": sources.multi_fault_rx_ry_distance(faults, site[None])[
-                        0
-                    ].item()
-                    / 1000,
-                    "ry0": float(_ry0(faults, site)) / 1000,
-                }
+        keep = np.zeros(len(rupture_ids), dtype=bool)
+        # Ruptures share fault sections, so compute each section only once.
+        # fault_section_id -> (planes, area in km^2, rrup in m, rjb in m)
+        sections: dict[int, tuple[list[sources.Plane], float, float, float]] = {}
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore", "Fault planes are connected", category=UserWarning
             )
-    rupture_df = pd.DataFrame(rows, index=rupture_ids)
-    keep = rupture_df["rrup"].to_numpy() <= np.interp(
-        rupture_df["mag"], *MAX_DISTANCE_MW_KM.T
-    )
+            warnings.filterwarnings(
+                "ignore", "Ry0 is not well-defined", category=RuntimeWarning
+            )
+            for i, rupture_id in enumerate(rupture_ids):
+                rupture = db.rupture(int(rupture_id))
+                for s in rupture.sections:
+                    if s.fault_section_id not in sections:
+                        planes = s.planes
+                        sections[s.fault_section_id] = (
+                            planes,
+                            sum(p.area for p in planes),
+                            float(min(p.rrup_distance(site) for p in planes)),
+                            float(min(p.rjb_distance(site) for p in planes)),
+                        )
+                _, areas, rrups, rjbs = zip(
+                    *(sections[s.fault_section_id] for s in rupture.sections)
+                )
+                rrup = min(rrups) / 1000
+                keep[i] = rrup <= np.interp(rupture.magnitude, *MAX_DISTANCE_MW_KM.T)
+                if not keep[i]:
+                    continue
+                # The same as `rupture.faults`, but from the cached planes.
+                faults: list[sources.Fault | sources.Plane] = [
+                    sources.Fault(
+                        [p for s in part for p in sections[s.fault_section_id][0]]
+                    )
+                    for part in rupture.fault_parts.values()
+                ]
+                # Area weighted means over the sections, as in OpenQuake MultiSurface.
+                dip, ztor, zbot = np.array(
+                    [(s.dip, s.upper_depth, s.lower_depth) for s in rupture.sections]
+                ).T
+                width = (zbot - ztor) / np.sin(np.radians(dip))
+                rows.append(
+                    {
+                        "mag": rupture.magnitude,
+                        "rake": rupture.rake,
+                        "dip": np.average(dip, weights=areas),
+                        "ztor": np.average(ztor, weights=areas),
+                        "zbot": np.average(zbot, weights=areas),
+                        "width": np.average(width, weights=areas),
+                        "hypo_depth": (ztor.min() + zbot.max()) / 2,
+                        "rrup": rrup,
+                        "rjb": min(rjbs) / 1000,
+                        # ponytail: GC2 Rx of all faults, not of the nearest fault.
+                        "rx": sources.multi_fault_rx_ry_distance(faults, site[None])[
+                            0
+                        ].item()
+                        / 1000,
+                        "ry0": float(sources.ry0_distance(faults, site[:2])) / 1000,
+                    }
+                )
+    rupture_df = pd.DataFrame(rows, index=rupture_ids[keep])
     rates = build_rates(rate_df, branch_df["branch_id"].to_numpy(), rupture_ids)
     return (
-        hc.RuptureSet(rates[:, keep], rupture_df[keep]),
+        hc.RuptureSet(rates[:, keep], rupture_df),
         branch_df["weight"].to_numpy(),
     )
-
-
-def _ry0(faults: list[sources.Fault | sources.Plane], site: np.ndarray) -> float:
-    """Return Ry0 (m) of a rupture, without the multi-fault warning."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)
-        return float(sources.ry0_distance(faults, site[:2]))
 
 
 def weighted_mean(

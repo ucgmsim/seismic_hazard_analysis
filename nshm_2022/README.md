@@ -22,5 +22,5 @@ The CSV has one row per period and one column per IML (g). The values are annual
 - `gm_models` uses a `sigma_mu` epsilon of 1.2815 for ASK_14, CY_14, CB_14, BSSA_14 and Br_13. A_22 and S_22 use 1.28155 (times 0.893). The NSHM v1.0.4 GMCM uses 1.28155. The difference is small.
 - The GMM inputs of a rupture with more than one fault use the minimum Rrup and Rjb over the faults, and the multi-fault GC2 Rx and Ry0 (`source_modelling` warns that Ry0 is not well defined). The rupture dip, ztor, zbot and width are area weighted means over the fault sections, as in OpenQuake. The hypocentre depth is (minimum ztor + maximum zbot) / 2, which differs from OpenQuake (the middle of the section nearest the bounding box centre).
 - Ruptures of the interface and slab components are not yet supported. Hikurangi fault sections have no dip direction in the NSHM files, and NSHMDB uses the direction 90 degrees clockwise from the trace.
-- `source_modelling` warns "Fault planes are connected, but not in a line" for some crustal ruptures. The distances for these ruptures need a check.
+- `source_modelling` warns "Fault planes are connected, but not in a line" for some crustal ruptures. `read_crustal_faults` hides this warning. The distances for these ruptures need a check.
 - The period list has SA(0.01) and no PGA. The hazard of PGA is not computed.
