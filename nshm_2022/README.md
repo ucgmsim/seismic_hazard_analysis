@@ -1,12 +1,41 @@
 # nshm-2022
 
-Support for the NZ National Seismic Hazard Model 2022 (NSHM 2022) in probabilistic seismic hazard analysis (PSHA). The package reads the model from NSHMDB (the `nshmdb` package) and uses `hazard_core` for the hazard calculation. Step 1 covers the crustal fault ruptures only.
+Support for the NZ National Seismic Hazard Model 2022 (NSHM 2022) in probabilistic seismic hazard analysis (PSHA). The package reads the model from NSHMDB (the `nshmdb` package) and uses `hazard_core` for the hazard calculation. It computes the mean hazard of each of three tectonic types: active shallow crust, subduction interface and subduction slab. It does not combine the tectonic types.
 
-## Crustal fault hazard
+## Source branches
 
-`nshm_2022.read_crustal_faults(db_ffp, site)` reads the crustal fault ruptures, the rates of the 36 source logic tree branches (a missing rate is 0) and the branch weights. It computes the GMM inputs for the site with `source_modelling`. It removes ruptures beyond the NSHM maximum distance for active shallow crust: 0 km at Mw 4, 100 km at Mw 5, 200 km at Mw 6 and 300 km at Mw 9.5, with linear interpolation.
+Each tectonic type has its own source logic tree branches. The hazard of a source branch is the hazard of its fault sources plus the hazard of its DS (distributed seismicity) sources.
 
-`nshm_2022.get_mean_hazard(...)` predicts each of the 21 GMCM branches of active shallow crust separately with `gm_models.run_nshm2022`. The mean hazard is the sum over the source branches and the GMCM branches of w_source × w_GMCM × hazard.
+| Tectonic type | Source branches | Fault ruptures | DS rate sets |
+|---|---|---|---|
+| Active shallow crust | 36 crustal | crustal | 9, each shared by 4 branches |
+| Subduction interface | 9 Hikurangi, with the Hikurangi weights | Hikurangi and coupled Puysegur | 9 Hikurangi and 3 Puysegur |
+| Subduction slab | 1 slab | none | 1 |
+
+A Hikurangi branch uses the Puysegur branch with the same `rate_scaling` rank. The Puysegur weights are not used.
+
+## Functions
+
+- `nshm_2022.read_faults(db_ffp, site, tect_type)` reads the fault ruptures, the rates of each source branch (a missing rate is 0) and the branch weights. It computes the GMM inputs for the site with `source_modelling`. The slab rupture set is empty.
+- `nshm_2022.read_ds(db_ffp, site, tect_type)` reads the DS ruptures for the same source branches, in the same order. It merges the ruptures that have the same GMM inputs and adds their rates.
+- `nshm_2022.get_mean_hazard(rupture_set, source_weights, tect_type, ...)` predicts each GMCM branch of the tectonic type separately with `gm_models.run_nshm2022`. The mean hazard is the sum over the source branches and the GMCM branches of w_source × w_GMCM × hazard. The ln IM distribution is truncated at 4 standard deviations, as in NSHM v1.0.4. Change this with the `truncation_level` argument.
+
+To get the hazard of a tectonic type, join the fault and DS rupture sets: stack the rates along the rupture axis and concatenate the rupture DataFrames. See `scripts/empirical_gmm_hazard.py`.
+
+## Maximum distance
+
+Both readers remove the ruptures with Rrup beyond the maximum distance. The default is the NSHM v1.0.4 maximum distance. Give another one with the `max_distance_mw_km` argument, as (Mw, km) rows. The source is `maximum_distance` in `oq_config_nshm_v1.0.4.json` of the `nzshm-model` repository. Distances are interpolated linearly in Mw and are constant outside the Mw range.
+
+| Tectonic type | (Mw, km) |
+|---|---|
+| Active shallow crust | (4, 0), (5, 100), (6, 200), (9.5, 300) |
+| Subduction interface and slab | (5, 0), (6, 200), (10, 500) |
+
+## DS point sources
+
+A DS rupture is a point source at the hypocentre: repi is the great circle distance, rjb = ry0 = repi, rrup = sqrt(repi² + depth²) and rx = -repi (footwall side, so no hanging wall term). ztor and the hypocentre depth are the DS hypocentre depth. For crustal DS, zbot is the lower seismogenic depth, width is (zbot - depth) / sin(dip), and rake and dip come from the nodal plane. The Hikurangi and Puysegur DS sources use the interface GMCM, as in the NSHM source files.
+
+## Script
 
 Run the script from this folder:
 
@@ -14,13 +43,4 @@ Run the script from this folder:
 uv run python scripts/empirical_gmm_hazard.py nshmdb.db out.csv --lat -41.29 --lon 174.78 --vs30 400 --z1pt0 0.1 --z2pt5 0.5
 ```
 
-The CSV has one row per period and one column per IML (g). The values are annual exceedance rates.
-
-## Open issues
-
-- DS sources will use point-source distances for now. OpenQuake uses finite ruptures (magnitude scaling relation, nodal planes, clipped to the seismogenic depth). Hazard near DS sources will differ from OpenQuake. Revisit later.
-- `gm_models` uses a `sigma_mu` epsilon of 1.2815 for ASK_14, CY_14, CB_14, BSSA_14 and Br_13. A_22 and S_22 use 1.28155 (times 0.893). The NSHM v1.0.4 GMCM uses 1.28155. The difference is small.
-- The GMM inputs of a rupture with more than one fault use the minimum Rrup and Rjb over the faults, and the multi-fault GC2 Rx and Ry0 (`source_modelling` warns that Ry0 is not well defined). The rupture dip, ztor, zbot and width are area weighted means over the fault sections, as in OpenQuake. The hypocentre depth is (minimum ztor + maximum zbot) / 2, which differs from OpenQuake (the middle of the section nearest the bounding box centre).
-- Ruptures of the interface and slab components are not yet supported. Hikurangi fault sections have no dip direction in the NSHM files, and NSHMDB uses the direction 90 degrees clockwise from the trace.
-- `source_modelling` warns "Fault planes are connected, but not in a line" for some crustal ruptures. `read_crustal_faults` hides this warning. The distances for these ruptures need a check.
-- The period list has SA(0.01) and no PGA. The hazard of PGA is not computed.
+The script writes `out_active_shallow.csv`, `out_subduction_interface.csv`, `out_subduction_slab.csv` and `out.json` (the run settings). Each CSV has one row per period and one column per IML (g). The values are annual exceedance rates.

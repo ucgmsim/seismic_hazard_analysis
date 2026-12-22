@@ -494,6 +494,7 @@ dependencies = [
     { name = "nshmdb" },
     { name = "numpy" },
     { name = "pandas" },
+    { name = "qcore-utils" },
     { name = "source-modelling" },
     { name = "typer" },
     { name = "ucgmsim-gmm" },
@@ -514,9 +515,10 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "hazard-core", editable = "../hazard_core" },
-    { name = "nshmdb" },
+    { name = "nshmdb", specifier = ">=2026.12.4" },
     { name = "numpy" },
     { name = "pandas" },
+    { name = "qcore-utils" },
     { name = "source-modelling" },
     { name = "typer" },
     { name = "ucgmsim-gmm" },
@@ -536,7 +538,7 @@ test = [
 
 [[package]]
 name = "nshmdb"
-version = "2026.12.3"
+version = "2026.12.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
@@ -546,9 +548,9 @@ dependencies = [
     { name = "source-modelling" },
     { name = "typer" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/21/a3/71ca57baad8c68a8b0618186924504c56db0b1933b3c6749522164f50448/nshmdb-2026.12.3.tar.gz", hash = "sha256:f9b60b47626d81001f0257f9a51c31d0443bc8749c9e7fbcc2b518261052a069", size = 138797, upload-time = "2026-12-16T20:10:23.883Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e6/55/22699dea8b8222d8c26799b7fb79a4e0714bae8e1809cd86d049906eb910/nshmdb-2026.12.4.tar.gz", hash = "sha256:693a293777dc65f91a32001682737ca0201a9e3f86caa6dbc2ed34cc7e8aaf99", size = 139104, upload-time = "2026-12-22T21:28:34.134Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ea/77/fb1c74a453b87b6e82667c3d3cdc6893d505651c76550e6684b0958d90c8/nshmdb-2026.12.3-py3-none-any.whl", hash = "sha256:5730c75ead18b0ede244f457b6c47c328e5fdb8fe15fa2e0ab3d26596c0f898a", size = 27916, upload-time = "2026-12-16T20:10:22.906Z" },
+    { url = "https://files.pythonhosted.org/packages/f5/8b/07a656158b5f27f10f0127d59a6b1f32dd625fd8c2103e6713eae1d4250f/nshmdb-2026.12.4-py3-none-any.whl", hash = "sha256:db57d0c6b5932ac2a1ec8899b71d749053605ea31a7878c79d6c6ff5907921ab", size = 27984, upload-time = "2026-12-22T21:28:33.01Z" },
 ]
 
 [[package]]

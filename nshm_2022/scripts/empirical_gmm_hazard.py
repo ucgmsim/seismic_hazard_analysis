@@ -1,9 +1,12 @@
-"""Compute the NSHM 2022 crustal fault hazard with the NSHM 2022 GMCM logic tree."""
+"""Compute the NSHM 2022 hazard per tectonic type with the NSHM 2022 GMCM logic tree."""
 
 import json
+import time
 from pathlib import Path
 from typing import Annotated
 
+import gm_models as gmm
+import hazard_core as hc
 import numpy as np
 import pandas as pd
 import typer
@@ -13,7 +16,7 @@ import nshm_2022 as nshm
 
 def main(
     db_ffp: Annotated[Path, typer.Argument(help="NSHMDB file.")],
-    output_ffp: Annotated[Path, typer.Argument(help="Output CSV file.")],
+    output_ffp: Annotated[Path, typer.Argument(help="Output CSV file name stem.")],
     lat: float = -43.5381,
     lon: float = 172.6474,
     vs30: float = 180.7414,
@@ -22,19 +25,21 @@ def main(
     backarc: bool = False,
     periods: Annotated[list[float] | None, typer.Option(help="pSA periods.")] = None,
 ) -> None:
-    """Compute the mean hazard of the crustal fault ruptures at one site.
+    """Compute the mean hazard of each tectonic type at one site.
 
-    Each GMCM branch is predicted on its own. The mean hazard is the weighted
-    mean over the source branches and the GMCM branches.
+    The hazard of a tectonic type is the hazard of its fault and DS sources. Each
+    GMCM branch is predicted on its own. The mean hazard is the weighted mean over
+    the source branches and the GMCM branches.
 
     Parameters
     ----------
     db_ffp : Path
         The NSHMDB file.
     output_ffp : Path
-        The output CSV file. Rows are periods, columns are the IMLs (g),
-        values are the annual exceedance rates. The run settings are saved
-        next to it, with a .json suffix.
+        The output CSV file. One file per tectonic type is written, with the
+        type added to the name, e.g. out_active_shallow.csv. Rows are periods,
+        columns are the IMLs (g), values are the annual exceedance rates. The
+        run settings are saved in output_ffp with a .json suffix.
     lat : float
         Site latitude.
     lon : float
@@ -51,14 +56,42 @@ def main(
         The pSA periods. Default: the periods of `nshm_2022.PERIODS`.
     """
     periods = periods or nshm.PERIODS
-    rupture_set, source_weights = nshm.read_crustal_faults(
-        db_ffp, np.array([lat, lon, 0.0])
-    )
-    hazard = nshm.get_mean_hazard(
-        rupture_set, source_weights, vs30, z1pt0, z2pt5, backarc, periods
-    )
-    df = pd.DataFrame(hazard, index=pd.Index(periods, name="period"), columns=nshm.IMLS)
-    df.to_csv(output_ffp)
+    site = np.array([lat, lon, 0.0])
+    n_ruptures = {}
+    for tect_type in (
+        gmm.constants.TectType.ACTIVE_SHALLOW,
+        gmm.constants.TectType.SUBDUCTION_INTERFACE,
+        gmm.constants.TectType.SUBDUCTION_SLAB,
+    ):
+        name = tect_type.name.lower()
+        start = time.perf_counter()
+        faults, source_weights = nshm.read_faults(db_ffp, site, tect_type)
+        faults_done = time.perf_counter()
+        ds, _ = nshm.read_ds(db_ffp, site, tect_type)
+        ds_done = time.perf_counter()
+        rupture_set = hc.RuptureSet(
+            np.hstack([faults.rates, ds.rates]),
+            pd.concat([faults.ruptures, ds.ruptures], ignore_index=True),
+        )
+        hazard = nshm.get_mean_hazard(
+            rupture_set,
+            source_weights,
+            tect_type,
+            vs30,
+            z1pt0,
+            z2pt5,
+            backarc,
+            periods,
+        )
+        n_ruptures[name] = {"fault": len(faults.ruptures), "ds": len(ds.ruptures)}
+        print(
+            f"{name}: {n_ruptures[name]} ruptures, faults {faults_done - start:.1f} s, "
+            f"DS {ds_done - faults_done:.1f} s, "
+            f"hazard {time.perf_counter() - ds_done:.1f} s"
+        )
+        pd.DataFrame(
+            hazard, index=pd.Index(periods, name="period"), columns=nshm.IMLS
+        ).to_csv(output_ffp.with_name(f"{output_ffp.stem}_{name}.csv"))
     output_ffp.with_suffix(".json").write_text(
         json.dumps(
             {
@@ -71,15 +104,13 @@ def main(
                 "backarc": backarc,
                 "im": "pSA",
                 "iml_units": "g",
-                "n_ruptures": len(rupture_set.ruptures),
-                "gmm": "NSHM 2022 GMCM logic tree, each branch separate, untruncated",
+                "n_ruptures": n_ruptures,
+                "gmm": f"NSHM 2022 GMCM logic tree, each branch separate, truncated at {nshm.TRUNCATION_LEVEL} sigma",
                 "db": db_ffp.name,
             },
             indent=2,
         )
     )
-
-    print("wtf")
 
 
 if __name__ == "__main__":

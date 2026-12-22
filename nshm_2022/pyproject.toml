@@ -14,8 +14,9 @@ dynamic = ["version"]
 dependencies = [
     "hazard-core",
     "numpy",
-    "nshmdb",
+    "nshmdb>=2026.12.4",
     "pandas",
+    "qcore-utils",
     "source-modelling",
     "typer",
     "ucgmsim-gmm",
@@ -102,5 +103,6 @@ skip = true
 extra-paths = ["../hazard_core"]
 
 [tool.deptry]
+package_module_name_map = { qcore-utils = "qcore", ucgmsim-gmm = "gm_models" }
 optional_dependencies_dev_groups = ["test"]
 
