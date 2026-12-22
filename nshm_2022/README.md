@@ -40,7 +40,7 @@ A DS rupture is a point source at the hypocentre: repi is the great circle dista
 Run the script from this folder:
 
 ```
-uv run python scripts/empirical_gmm_hazard.py nshmdb.db out.csv --lat -41.29 --lon 174.78 --vs30 400 --z1pt0 0.1 --z2pt5 0.5
+uv run python scripts/empirical_gmm_hazard.py nshmdb.db out.nc --lat -41.29 --lon 174.78 --vs30 400 --z1pt0 0.1 --z2pt5 0.5
 ```
 
-The script writes `out_active_shallow.csv`, `out_subduction_interface.csv`, `out_subduction_slab.csv` and `out.json` (the run settings). Each CSV has one row per period and one column per IML (g). The values are annual exceedance rates.
+The script writes one netCDF file. The variable `hazard` has the dims (`tect_type`, `period`, `iml`), where `tect_type` is `active_shallow`, `subduction_interface`, `subduction_slab` or `total` (the sum of the three). The variables `n_fault_ruptures` and `n_ds_ruptures` have the rupture counts, and the attributes have the run settings. The values of `hazard` are annual exceedance rates, and the IMLs are in g.

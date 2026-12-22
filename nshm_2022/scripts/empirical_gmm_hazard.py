@@ -1,6 +1,5 @@
 """Compute the NSHM 2022 hazard per tectonic type with the NSHM 2022 GMCM logic tree."""
 
-import json
 import time
 from pathlib import Path
 from typing import Annotated
@@ -10,13 +9,14 @@ import hazard_core as hc
 import numpy as np
 import pandas as pd
 import typer
+import xarray as xr
 
 import nshm_2022 as nshm
 
 
 def main(
     db_ffp: Annotated[Path, typer.Argument(help="NSHMDB file.")],
-    output_ffp: Annotated[Path, typer.Argument(help="Output CSV file name stem.")],
+    output_ffp: Annotated[Path, typer.Argument(help="Output netCDF file.")],
     lat: float = -43.5381,
     lon: float = 172.6474,
     vs30: float = 180.7414,
@@ -25,7 +25,7 @@ def main(
     backarc: bool = False,
     periods: Annotated[list[float] | None, typer.Option(help="pSA periods.")] = None,
 ) -> None:
-    """Compute the mean hazard of each tectonic type at one site.
+    """Compute the mean hazard of each tectonic type, and the total, at one site.
 
     The hazard of a tectonic type is the hazard of its fault and DS sources. Each
     GMCM branch is predicted on its own. The mean hazard is the weighted mean over
@@ -36,10 +36,11 @@ def main(
     db_ffp : Path
         The NSHMDB file.
     output_ffp : Path
-        The output CSV file. One file per tectonic type is written, with the
-        type added to the name, e.g. out_active_shallow.csv. Rows are periods,
-        columns are the IMLs (g), values are the annual exceedance rates. The
-        run settings are saved in output_ffp with a .json suffix.
+        The output netCDF file. The variable `hazard` has the annual exceedance
+        rates with the dims (tect_type, period, iml), where tect_type includes
+        "total" (the sum over the tectonic types) and iml is in g. The variables
+        `n_fault_ruptures` and `n_ds_ruptures` have the rupture counts. The
+        attributes have the run settings.
     lat : float
         Site latitude.
     lon : float
@@ -57,7 +58,7 @@ def main(
     """
     periods = periods or nshm.PERIODS
     site = np.array([lat, lon, 0.0])
-    n_ruptures = {}
+    names, hazards, n_fault, n_ds = [], [], [], []
     for tect_type in (
         gmm.constants.TectType.ACTIVE_SHALLOW,
         gmm.constants.TectType.SUBDUCTION_INTERFACE,
@@ -83,34 +84,43 @@ def main(
             backarc,
             periods,
         )
-        n_ruptures[name] = {"fault": len(faults.ruptures), "ds": len(ds.ruptures)}
+        names.append(name)
+        hazards.append(hazard)
+        n_fault.append(len(faults.ruptures))
+        n_ds.append(len(ds.ruptures))
         print(
-            f"{name}: {n_ruptures[name]} ruptures, faults {faults_done - start:.1f} s, "
+            f"{name}: {n_fault[-1]} fault and {n_ds[-1]} DS ruptures, faults {faults_done - start:.1f} s, "
             f"DS {ds_done - faults_done:.1f} s, "
             f"hazard {time.perf_counter() - ds_done:.1f} s"
         )
-        pd.DataFrame(
-            hazard, index=pd.Index(periods, name="period"), columns=nshm.IMLS
-        ).to_csv(output_ffp.with_name(f"{output_ffp.stem}_{name}.csv"))
-    output_ffp.with_suffix(".json").write_text(
-        json.dumps(
-            {
-                "lat": lat,
-                "lon": lon,
-                "vs30": vs30,
-                "vs30measured": True,
-                "z1pt0_km": z1pt0,
-                "z2pt5_km": z2pt5,
-                "backarc": backarc,
-                "im": "pSA",
-                "iml_units": "g",
-                "n_ruptures": n_ruptures,
-                "gmm": f"NSHM 2022 GMCM logic tree, each branch separate, truncated at {nshm.TRUNCATION_LEVEL} sigma",
-                "db": db_ffp.name,
-            },
-            indent=2,
-        )
+    # Annual exceedance rates add over the tectonic types.
+    names.append("total")
+    hazards.append(sum(hazards))
+    n_fault.append(sum(n_fault))
+    n_ds.append(sum(n_ds))
+    hazard_ds = xr.Dataset(
+        {
+            "hazard": (("tect_type", "period", "iml"), np.stack(hazards)),
+            "n_fault_ruptures": ("tect_type", n_fault),
+            "n_ds_ruptures": ("tect_type", n_ds),
+        },
+        coords={"tect_type": names, "period": periods, "iml": nshm.IMLS},
+        attrs={
+            "lat": lat,
+            "lon": lon,
+            "vs30": vs30,
+            # netCDF attributes cannot be bool.
+            "vs30measured": 1,
+            "z1pt0_km": z1pt0,
+            "z2pt5_km": z2pt5,
+            "backarc": int(backarc),
+            "im": "pSA",
+            "iml_units": "g",
+            "gmm": f"NSHM 2022 GMCM logic tree, each branch separate, truncated at {nshm.TRUNCATION_LEVEL} sigma",
+            "db": db_ffp.name,
+        },
     )
+    hazard_ds.to_netcdf(output_ffp, engine="h5netcdf")
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ dependencies = [
     "typer",
     "ucgmsim-gmm",
     "xarray",
+    "h5netcdf[h5py]",
 ]
 
 [dependency-groups]
@@ -105,4 +106,6 @@ extra-paths = ["../hazard_core"]
 [tool.deptry]
 package_module_name_map = { qcore-utils = "qcore", ucgmsim-gmm = "gm_models" }
 optional_dependencies_dev_groups = ["test"]
+# xarray loads h5netcdf for to_netcdf(engine="h5netcdf").
+per_rule_ignores = { DEP002 = ["h5netcdf"] }
 
