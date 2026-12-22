@@ -18,7 +18,7 @@ A Hikurangi branch uses the Puysegur branch with the same `rate_scaling` rank. T
 
 - `nshm_2022.read_faults(db_ffp, site, tect_type)` reads the fault ruptures, the rates of each source branch (a missing rate is 0) and the branch weights. It computes the GMM inputs for the site with `source_modelling`. The slab rupture set is empty.
 - `nshm_2022.read_ds(db_ffp, site, tect_type)` reads the DS ruptures for the same source branches, in the same order. It merges the ruptures that have the same GMM inputs and adds their rates.
-- `nshm_2022.get_mean_hazard(rupture_set, source_weights, tect_type, ...)` predicts each GMCM branch of the tectonic type separately with `gm_models.run_nshm2022`. The mean hazard is the sum over the source branches and the GMCM branches of w_source × w_GMCM × hazard. The ln IM distribution is truncated at 4 standard deviations, as in NSHM v1.0.4. Change this with the `truncation_level` argument.
+- `nshm_2022.get_mean_hazard(rupture_set, source_weights, tect_type, ...)` predicts each GMCM branch of the tectonic type separately with `gm_models.run_nshm2022`. The mean hazard is the sum over the source branches and the GMCM branches of w_source × w_GMCM × hazard. The ln IM distribution is truncated at 4 standard deviations, as in NSHM v1.0.4. Change this with the `truncation_level` argument. The `imls` argument sets the IMLs, with the shape (IML,) or (period, IML). The default is `nshm_2022.IMLS`.
 
 To get the hazard of a tectonic type, join the fault and DS rupture sets: stack the rates along the rupture axis and concatenate the rupture DataFrames. See `scripts/empirical_gmm_hazard.py`.
 
@@ -42,5 +42,7 @@ Run the script from this folder:
 ```
 uv run python scripts/empirical_gmm_hazard.py nshmdb.db out.nc --lat -41.29 --lon 174.78 --vs30 400 --z1pt0 0.1 --z2pt5 0.5
 ```
+
+By default, each period has 100 log-spaced IMLs from 1e-4 g to 5 g. Change the count with `--n-imls`, for example `--n-imls 1000`.
 
 The script writes one netCDF file. The variable `hazard` has the dims (`tect_type`, `period`, `iml`), where `tect_type` is `active_shallow`, `subduction_interface`, `subduction_slab` or `total` (the sum of the three). The variables `n_fault_ruptures` and `n_ds_ruptures` have the rupture counts, and the attributes have the run settings. The values of `hazard` are annual exceedance rates, and the IMLs are in g.

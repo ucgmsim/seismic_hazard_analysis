@@ -50,6 +50,7 @@ def get_mean_hazard(
     backarc: bool = False,
     periods: list[float] = PERIODS,
     truncation_level: float | None = TRUNCATION_LEVEL,
+    imls: np.ndarray = IMLS,
 ) -> np.ndarray:
     """Compute the mean hazard of the ruptures of one tectonic type at one site.
 
@@ -74,11 +75,14 @@ def get_mean_hazard(
     truncation_level : float, optional
         Truncate the ln IM distribution at this many standard deviations on
         both sides. None means no truncation. Default: the NSHM v1.0.4 value, 4.
+    imls : np.ndarray
+        The IMLs (g), with the shape (IML,) for all periods or (period, IML).
+        Default: `IMLS`.
 
     Returns
     -------
     np.ndarray
-        The mean annual exceedance rates at `IMLS` (g), with the shape
+        The mean annual exceedance rates at `imls`, with the shape
         (period, IML).
     """
 
@@ -107,7 +111,7 @@ def get_mean_hazard(
     excd_prob = hc.compute_parametric_excd_prob(
         rupture_set,
         _gm_pred_fn,
-        IMLS,
+        imls,
         n_gmm_branches=len(gmm_weights),
         n_ims=len(periods),
         truncation_level=truncation_level,

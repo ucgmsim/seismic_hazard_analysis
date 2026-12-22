@@ -24,6 +24,9 @@ def main(
     z2pt5: Annotated[float, typer.Option(help="Z2.5 in km.")] = 5.75,
     backarc: bool = False,
     periods: Annotated[list[float] | None, typer.Option(help="pSA periods.")] = None,
+    n_imls: Annotated[
+        int, typer.Option(min=2, help="IML count, log-spaced from 1e-4 to 5 g.")
+    ] = len(nshm.IMLS),
 ) -> None:
     """Compute the mean hazard of each tectonic type, and the total, at one site.
 
@@ -55,8 +58,12 @@ def main(
         Whether the site is in the backarc region.
     periods : list[float], optional
         The pSA periods. Default: the periods of `nshm_2022.PERIODS`.
+    n_imls : int
+        The number of log-spaced IMLs between the minimum and maximum of
+        `nshm_2022.IMLS`, for all periods. Default: the count of `nshm_2022.IMLS`.
     """
     periods = periods or nshm.PERIODS
+    imls = np.geomspace(nshm.IMLS[0], nshm.IMLS[-1], n_imls)
     site = np.array([lat, lon, 0.0])
     names, hazards, n_fault, n_ds = [], [], [], []
     for tect_type in (
@@ -83,6 +90,7 @@ def main(
             z2pt5,
             backarc,
             periods,
+            imls=imls,
         )
         names.append(name)
         hazards.append(hazard)
@@ -104,7 +112,7 @@ def main(
             "n_fault_ruptures": ("tect_type", n_fault),
             "n_ds_ruptures": ("tect_type", n_ds),
         },
-        coords={"tect_type": names, "period": periods, "iml": nshm.IMLS},
+        coords={"tect_type": names, "period": periods, "iml": imls},
         attrs={
             "lat": lat,
             "lon": lon,
